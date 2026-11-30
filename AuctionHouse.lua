@@ -1,6 +1,8 @@
 -- ProfitCraft: auction house integration.
 --   * "Profit" tab (next to Auctionator's tabs): your profitable crafts with sortable columns; tick the
---     ones you want and turn their reagents into an Auctionator shopping list.
+--     ones you want and turn their reagents into an Auctionator shopping list. Enchanters get a
+--     Sell / Disenchant switch: the Disenchant view ranks crafts by what they make disenchanted and,
+--     with ForeverForge Auction, puts buying gear to disenchant next to it.
 --   * Browse results (e.g. the Recipes category): gold/silver/bronze on the best recipe items you can
 --     learn at your current skill and don't know yet.
 local ADDON, ns = ...
@@ -13,19 +15,24 @@ local LIST_NAME = "ProfitCraft"
 local ROW_HEIGHT = 22
 local NAME_LEFT = 52 -- checkbox + icon
 
--- Right-hand columns, right to left. "Disenchant" is laid out only for Enchanters.
+-- Right-hand columns, right to left, and which view shows each ("sell" or "de").
+-- "Buy & DE" also needs ForeverForge Auction.
+local BOTH = { sell = true, de = true }
 local COLUMNS = {
-    { key = "roi", title = "Return", width = 50 },
-    { key = "profit", title = "Profit", width = 84 },
-    { key = "cut", title = "AH cut", width = 72 },
-    { key = "de", title = "Disenchant", width = 84, enchanting = true },
-    { key = "sells", title = "Sells for", width = 84 },
-    { key = "cost", title = "Reagent cost", width = 84 },
-    { key = "prof", title = "Profession", width = 84, left = true },
+    { key = "roi", title = "Return", width = 50, views = BOTH },
+    { key = "profit", title = "Profit", width = 84, views = BOTH },
+    { key = "buy", title = "Buy & DE", width = 64, views = { de = true }, ff = true },
+    { key = "cut", title = "AH cut", width = 72, views = { sell = true } },
+    { key = "de", title = "Disenchanted", width = 84, views = { de = true } },
+    { key = "ah", title = "Item on AH", width = 72, views = { de = true } },
+    { key = "sells", title = "Sells for", width = 84, views = { sell = true } },
+    { key = "cost", title = "Reagent cost", width = 84, views = BOTH },
+    { key = "prof", title = "Profession", width = 84, left = true, views = BOTH },
 }
 local FIRST_RIGHT, GAP = -8, 6
+local BAR_HEIGHT = 22 -- the Sell / Disenchant switch above the list (Enchanters only)
 local offsets = {}    -- column key -> right edge offset from the row's right edge (nil = hidden)
-local layoutDE        -- whether the Disenchant column is currently laid out
+local layoutKey       -- the layout currently applied (view, bar, ForeverForge)
 
 local function AuctionatorAPI() return Auctionator and Auctionator.API and Auctionator.API.v1 end
 local function TabLib() return LibStub and LibStub("LibAHTab-1-0", true) end
@@ -60,19 +67,31 @@ local function OpenShoppingTab()
     return false
 end
 
+local function ItemLink(itemID)
+    local info = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+    if not info then return nil end
+    local ok, _, link = pcall(info, itemID)
+    return ok and link or nil
+end
+
+-- Can Auctionator make shopping lists for us? Without it the reagents go to chat instead.
+function AH.CanMakeLists()
+    local api = AuctionatorAPI()
+    return api and api.CreateShoppingList and api.ConvertToSearchString and true or false
+end
+
 -- Returns a status message, or nil + true when item names are still loading (call again shortly).
+-- With Auctionator: a shopping list there. Without it: the reagents listed in chat as item links, which
+-- Shift+click searches for (ForeverForge Auction's Browse, or Blizzard's own search box).
 function AH.CreateShoppingList(recipeResults, crafts, attempt)
     attempt = attempt or 1
-    local api = AuctionatorAPI()
-    if not (api and api.CreateShoppingList and api.ConvertToSearchString) then
-        return "This version of Auctionator can't make shopping lists for other addons."
-    end
     if #recipeResults == 0 then return "Tick at least one craft first." end
+    local api = AH.CanMakeLists() and AuctionatorAPI() or nil
 
     local buy, vendor = {}, {}
     for _, res in ipairs(recipeResults) do Collect(res.plan, crafts, buy, vendor) end
 
-    local terms, owned, loading = {}, 0, false
+    local items, owned, loading = {}, 0, false
     local nameOf = C_Item and C_Item.GetItemNameByID or GetItemInfo
     for itemID, qty in pairs(buy) do
         local need = math.ceil(qty - 1e-6) - ns.ItemCount(itemID)
@@ -80,20 +99,16 @@ function AH.CreateShoppingList(recipeResults, crafts, attempt)
             owned = owned + 1
         else
             local name = nameOf(itemID)
-            if not name then
+            local link = not api and ItemLink(itemID) or nil
+            if not name or (not api and not link) then
                 loading = true
                 if C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(itemID) end
-            else
-                local ok, term = pcall(api.ConvertToSearchString, ADDON, { searchString = name, isExact = true, quantity = need })
-                if ok and term then terms[#terms + 1] = { name = name, term = term } end
             end
+            items[#items + 1] = { name = name or ns.ItemName(itemID), need = need, link = link or ns.ItemName(itemID) }
         end
     end
     if loading and attempt < 4 then return nil, true end
-
-    table.sort(terms, function(a, b) return a.name < b.name end)
-    local strings = {}
-    for i, t in ipairs(terms) do strings[i] = t.term end
+    table.sort(items, function(a, b) return a.name < b.name end)
 
     local vendorText = {}
     for itemID, qty in pairs(vendor) do
@@ -103,14 +118,24 @@ function AH.CreateShoppingList(recipeResults, crafts, attempt)
     table.sort(vendorText)
 
     local message
-    if #strings == 0 then
+    if #items == 0 then
         message = "You already have every auction house reagent in your bags or bank."
-    else
+    elseif api then
+        local strings = {}
+        for _, it in ipairs(items) do
+            local ok, term = pcall(api.ConvertToSearchString, ADDON, { searchString = it.name, isExact = true, quantity = it.need })
+            if ok and term then strings[#strings + 1] = term end
+        end
         local ok, err = pcall(api.CreateShoppingList, ADDON, LIST_NAME, strings)
         if not ok then return "Couldn't create the shopping list: " .. tostring(err) end
         message = ("Shopping list \"%s\" created with %d item(s)."):format(LIST_NAME, #strings)
         if owned > 0 then message = message .. (" Skipped %d you already have."):format(owned) end
         if not OpenShoppingTab() then message = message .. " Find it in Auctionator's Shopping tab." end
+    else
+        ns.Print(("Reagents to buy (Shift+click one to search for it):"))
+        for _, it in ipairs(items) do ns.Print(("   %dx %s"):format(it.need, it.link)) end
+        message = ("Listed %d reagent(s) in chat. Shift+click one there to search for it."):format(#items)
+        if owned > 0 then message = message .. (" Skipped %d you already have."):format(owned) end
     end
     if #vendorText > 0 then message = message .. "\nBuy from a vendor: " .. table.concat(vendorText, ", ") end
     return message
@@ -121,8 +146,23 @@ end
 ---------------------------------------------------------------------------
 local panel
 local rows, results, glowRanks, selected = {}, {}, {}, {}
-local offset, defaultsPicked = 0, false
+local offset, defaultsPicked, fit = 0, {}, 0
 local sortKey, sortAscending -- nil = follow the "Rank glows by" setting
+local view = "sell"          -- "sell", or "de" for Enchanters who picked Disenchant
+
+-- Which view the tab shows: Disenchant only for Enchanters who picked it.
+local function CurrentView()
+    if ns.settings.profitView == "de" and ns.Engine:EnchantingSkill() then return "de" end
+    return "sell"
+end
+
+local function HasFF() return ns.ForeverForge and ns.ForeverForge.Loaded() or false end
+
+-- ForeverForge's best buy-to-disenchant deal in the same band as this craft's item, or nil.
+local function BuyDeal(entry)
+    if not HasFF() then return nil end
+    return ns.ForeverForge.BuyForItem(entry.out)
+end
 
 local function ProfName(res)
     local r = ns.db.recipes[res.recipeID]
@@ -134,9 +174,11 @@ local SORT_VALUE = {
     name = function(res) return ns.ItemName(res.out):lower() end,
     prof = function(res) return ProfName(res):lower() end,
     cost = function(res) return res.plan.cost end,
-    sells = function(res) return res.sellGross or 0 end,
-    de = function(res) return res.de and res.de.gross or 0 end,
+    sells = function(res) return res.gross or 0 end,
+    de = function(res) return res.value or 0 end, -- Disenchant view entries: the batch's mats after the cut
     cut = function(res) return res.cut or 0 end,
+    buy = function(res) local deal = BuyDeal(res); return deal and deal.roi or -1 end,
+    ah = function(res) return res.de and res.de.ahEach or 0 end,
     profit = function(res) return res.profit end,
     roi = function(res) return res.roi or 0 end,
 }
@@ -162,14 +204,19 @@ end
 local function Rebuild()
     local ids = {}
     for rid in pairs(ns.KnownSet()) do ids[#ids + 1] = rid end
-    results = ns.Engine:Rank(ids)
-    glowRanks = ns.Engine:GlowRanks(ids)
-    if not defaultsPicked and #results > 0 then
+    if view == "de" then
+        results = ns.Engine:DisenchantRank(ids)
+        glowRanks = ns.Engine:DisenchantRanks(ids)
+    else
+        results = ns.Engine:Rank(ids)
+        glowRanks = ns.Engine:GlowRanks(ids)
+    end
+    if not defaultsPicked[view] and #results > 0 then
         for rid in pairs(glowRanks) do selected[rid] = true end
-        defaultsPicked = true
+        defaultsPicked[view] = true
     end
     SortResults()
-    offset = math.max(0, math.min(offset, #results - #rows))
+    offset = math.max(0, math.min(offset, #results - fit))
 end
 
 local function SelectedResults()
@@ -199,7 +246,7 @@ local function UpdateFooter()
 end
 
 local function Scroll(delta)
-    local maxOffset = math.max(0, #results - #rows)
+    local maxOffset = math.max(0, #results - fit)
     offset = math.max(0, math.min(offset - delta * 3, maxOffset))
     AH.Refresh()
 end
@@ -228,20 +275,31 @@ local function PlaceHeader(header, col)
     end
 end
 
--- Lays the columns out with or without "Disenchant" (shown only when you have Enchanting).
-local function ApplyLayout(showDE)
-    layoutDE = showDE
+-- Lays the columns out for the view; the Sell / Disenchant switch takes a strip above the list
+-- for Enchanters.
+local function ApplyLayout(newView, showBar, hasFF)
+    layoutKey = newView .. tostring(showBar) .. tostring(hasFF)
     wipe(offsets)
     local right = FIRST_RIGHT
     for _, col in ipairs(COLUMNS) do
-        if showDE or not col.enchanting then
+        if col.views[newView] and (hasFF or not col.ff) then
             offsets[col.key] = right
             right = right - col.width - GAP
         end
     end
     for _, col in ipairs(COLUMNS) do PlaceHeader(panel.headers[col.key], col) end
     for _, row in ipairs(rows) do PlaceCells(row) end
-    if not showDE and sortKey == "de" then sortKey, sortAscending = nil, nil end
+    if sortKey and sortKey ~= "name" and not offsets[sortKey] then sortKey, sortAscending = nil, nil end
+
+    panel.list:ClearAllPoints()
+    panel.list:SetPoint("TOPLEFT", panel, "TOPLEFT", 0, showBar and -BAR_HEIGHT or 0)
+    panel.list:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", 0, 44)
+    panel.bar:SetShown(showBar)
+    if showBar then
+        local on, off = newView == "de" and panel.deButton or panel.sellButton,
+            newView == "de" and panel.sellButton or panel.deButton
+        on:LockHighlight(); off:UnlockHighlight()
+    end
 end
 
 local function CreateRow(parent, index)
@@ -286,7 +344,8 @@ local function CreateRow(parent, index)
     row:SetScript("OnClick", function() row.check:Click() end)
     row:SetScript("OnEnter", function(self)
         if self.res then
-            ns.Display.ShowForRow(self, ns.ItemName(self.res.out), self.res.recipeID, { rank = self.rank })
+            local opts = view == "de" and { deRank = self.rank } or { rank = self.rank }
+            ns.Display.ShowForRow(self, ns.ItemName(self.res.out), self.res.recipeID, opts)
         end
     end)
     row:SetScript("OnLeave", function(self)
@@ -299,8 +358,8 @@ end
 
 local function EnsureRows()
     local height = panel.list:GetHeight() or 0
-    local count = height > ROW_HEIGHT and math.floor((height - 8) / ROW_HEIGHT) or 16
-    for i = #rows + 1, count do rows[i] = CreateRow(panel.list.content, i) end
+    fit = height > ROW_HEIGHT and math.floor((height - 8) / ROW_HEIGHT) or 16
+    for i = #rows + 1, fit do rows[i] = CreateRow(panel.list.content, i) end
 end
 
 local function PaintHeaders()
@@ -315,53 +374,81 @@ local function PaintHeaders()
     end
 end
 
-local DIM = "|cff808080"
+local DIM, PURPLE, ORANGE, GREEN = "|cff808080", "|cffc799ff", "|cffff9933", "|cff40ff40"
 
--- "Sells for" and "Disenchant" cells: the one that makes more (the craft's outlet) bright, the other dimmed.
-local function OutletCells(row, res)
-    local sold = res.outlet ~= "disenchant"
-    if res.sellGross then
-        row.cells.sells:SetText((sold and "" or DIM) .. ns.Money(res.sellGross) .. (sold and "" or "|r"))
-    else
-        row.cells.sells:SetText(DIM .. "no price|r")
+-- "Buy & DE" cell: ForeverForge's best buy-to-disenchant return in this item's band. Orange with "buy"
+-- when buying beats crafting it, dimmed when crafting wins, "-" when it saw nothing to buy.
+local function BuyCell(entry)
+    local deal = BuyDeal(entry)
+    if not deal then return DIM .. "-|r" end
+    if deal.roi > (entry.roi or 0) then return ORANGE .. "buy " .. ns.Percent(deal.roi) .. "|r" end
+    return DIM .. ns.Percent(deal.roi) .. "|r"
+end
+
+-- One line above the list: the best return from crafting to disenchant against buying to disenchant.
+local function Banner()
+    if view ~= "de" then return "" end
+    local best
+    for _, entry in ipairs(results) do
+        if not best or (entry.roi or 0) > (best.roi or 0) then best = entry end
     end
-    local de = res.de
-    if not de then
-        row.cells.de:SetText("")
-    elseif de.unknown then
-        row.cells.de:SetText(DIM .. "unknown|r")
-    elseif not de.gross then
-        row.cells.de:SetText(DIM .. "no price|r")
-    elseif sold then
-        row.cells.de:SetText(DIM .. ns.Money(de.gross) .. "|r")
-    else
-        row.cells.de:SetText("|cffc799ff" .. ns.Money(de.gross) .. "|r")
+    local craft = best and ("Craft & DE best: " .. GREEN .. ns.Percent(best.roi) .. "|r (" .. ns.ItemName(best.out) .. ")")
+        or "Craft & DE: nothing profitable"
+    if not HasFF() then
+        return craft .. DIM .. "    Add ForeverForge Auction to compare with buying gear to disenchant.|r"
     end
+    local buys = ns.ForeverForge.Buys()
+    local deal = buys and buys.best
+    if not deal then return craft .. DIM .. "    Buy & DE: ForeverForge saw nothing worth buying in your last scan.|r" end
+    local text = craft .. "    Buy & DE best (ForeverForge): " .. GREEN .. ns.Percent(deal.roi) .. "|r"
+    if not best or deal.roi > (best.roi or 0) then return text .. ORANGE .. "  -> buying pays more|r" end
+    return text .. GREEN .. "  -> crafting pays more|r"
+end
+
+-- Cells for one row of the Sell view (`res` from Engine:Rank) or the Disenchant view (Engine:DisenchantRank).
+local function FillCells(row, res)
+    row.cells.cost:SetText(ns.Money(res.plan.cost))
+    if view == "de" then
+        row.cells.de:SetText(PURPLE .. ns.Money(res.value) .. "|r")
+        row.cells.buy:SetText(BuyCell(res))
+        -- the same item on the AH: orange "buy" when that's cheaper than making it
+        local ah = res.de.ahEach
+        if not ah then
+            row.cells.ah:SetText(DIM .. "-|r")
+        elseif res.de.buyCheaper then
+            row.cells.ah:SetText(ORANGE .. "buy " .. ns.Money(ah) .. "|r")
+        else
+            row.cells.ah:SetText(DIM .. ns.Money(ah) .. "|r")
+        end
+    else
+        row.cells.sells:SetText(res.gross and ns.Money(res.gross) or (DIM .. "no price|r"))
+        row.cells.cut:SetText("|cffff8c8c" .. ns.Money(-(res.cut or 0)) .. "|r")
+    end
+    row.cells.profit:SetText(GREEN .. ns.Money(res.profit) .. "|r")
+    local thin = (res.roi or 0) * 100 < (ns.settings.minReturn or 0)
+    row.cells.roi:SetText((thin and ORANGE or GREEN) .. ns.Percent(res.roi) .. "|r")
 end
 
 AH.rows = rows -- for the offline tests
 
 function AH.Refresh()
     if not panel or not panel:IsShown() or not ns.IsReady() then return end
-    local showDE = ns.Engine:EnchantingSkill() ~= nil
-    if showDE ~= layoutDE then ApplyLayout(showDE) end
+    local showBar = ns.Engine:EnchantingSkill() ~= nil
+    local newView, hasFF = CurrentView(), HasFF()
+    if newView ~= view then view, offset = newView, 0 end
+    if layoutKey ~= view .. tostring(showBar) .. tostring(hasFF) then ApplyLayout(view, showBar, hasFF) end
     EnsureRows()
     Rebuild()
-    local minReturn = ns.settings.minReturn or 0
+    panel.banner:SetText(Banner())
     for i, row in ipairs(rows) do
-        local res = results[i + offset]
+        local res = i <= fit and results[i + offset] or nil
         row.res = res
         if res then
             local r = ns.db.recipes[res.recipeID]
             row.icon:SetTexture(ns.ItemIcon(res.out) or (r and r.icon))
             row.name:SetText(ns.ItemColoredName(res.out))
             row.cells.prof:SetText(ProfName(res))
-            row.cells.cost:SetText(ns.Money(res.plan.cost))
-            OutletCells(row, res)
-            row.cells.cut:SetText("|cffff8c8c" .. ns.Money(-res.cut) .. "|r")
-            row.cells.profit:SetText("|cff40ff40" .. ns.Money(res.profit) .. "|r")
-            local thin = (res.roi or 0) * 100 < minReturn
-            row.cells.roi:SetText((thin and "|cffff9933" or "|cff40ff40") .. ns.Percent(res.roi) .. "|r")
+            FillCells(row, res)
             row.check:SetChecked(selected[res.recipeID] or false)
             row.rank = glowRanks[res.recipeID]
             ns.Display.SetGlow(row, row.rank)
@@ -373,24 +460,31 @@ function AH.Refresh()
         end
     end
     if #results == 0 then
-        panel.empty:SetText(ns.HasAuctionator()
-            and "Nothing profitable yet.\nScan the auction house with Auctionator and open each of your profession windows once."
-            or "Auctionator isn't loaded, so there are no prices.")
+        local nothing = view == "de" and "Nothing you craft makes a profit disenchanted yet."
+            or "Nothing profitable yet."
+        panel.empty:SetText(ns.HasPrices()
+            and (nothing .. "\nForeverForge Auction scans the auction house by itself when you open it (or scan with"
+                .. " Auctionator). Open each of your profession windows once.")
+            or "No price addon loaded (ForeverForge Auction or Auctionator), so there are no prices.")
         panel.empty:Show()
     else
         panel.empty:Hide()
     end
-    panel.more:SetText(#results > #rows and ("%d-%d of %d, scroll for more"):format(offset + 1,
-        math.min(offset + #rows, #results), #results) or "")
+    panel.more:SetText(#results > fit and ("%d-%d of %d, scroll for more"):format(offset + 1,
+        math.min(offset + fit, #results), #results) or "")
     PaintHeaders()
     UpdateFooter()
 end
 
 local HEADER_HELP = {
-    sells = "What the crafted item sells for on the AH. Dimmed when disenchanting it pays more.",
-    de = "Enchanting: what the item's disenchanted mats sell for on the AH, on average. Dimmed when selling the item "
-        .. "pays more.",
-    profit = "From selling the item, or disenchanting it when that pays more.",
+    sells = "What the crafted item sells for on the AH.",
+    de = "What the item's disenchanted mats sell for on the AH, on average, after the AH cut.",
+    ah = "The same item's price on the AH. Orange \"buy\" when buying it to disenchant is cheaper than making it; "
+        .. "dimmed when making it is cheaper.",
+    buy = "ForeverForge Auction's best return from buying green gear in this item's band to disenchant. "
+        .. "Orange \"buy\" when buying pays more than crafting it; dimmed when crafting wins; - when it saw nothing "
+        .. "worth buying in your last scan.",
+    profit = "Sell view: from selling the item. Disenchant view: from disenchanting it and selling the mats.",
 }
 
 local function CreateHeader(parent, key, title, col)
@@ -459,7 +553,7 @@ local function BuildPanel()
 
     local okInset, list = pcall(CreateFrame, "Frame", nil, panel, "InsetFrameTemplate")
     if not okInset or not list then list = CreateFrame("Frame", nil, panel) end
-    list:SetPoint("TOPLEFT", panel, "TOPLEFT", 0, 0)
+    list:SetPoint("TOPLEFT", panel, "TOPLEFT", 0, 0) -- moved down for the switch by ApplyLayout
     list:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", 0, 44)
     list:EnableMouseWheel(true)
     list:SetScript("OnMouseWheel", function(_, delta) Scroll(delta) end)
@@ -470,6 +564,41 @@ local function BuildPanel()
 
     CreateHeader(list.content, "name", "Craft")
     for _, col in ipairs(COLUMNS) do CreateHeader(list.content, col.key, col.title, col) end
+
+    -- Sell / Disenchant switch (Enchanters), above the column headers, with the comparison beside it
+    local bar = CreateFrame("Frame", nil, panel)
+    bar:SetPoint("BOTTOMLEFT", panel, "TOPLEFT", 0, 0)
+    bar:SetPoint("BOTTOMRIGHT", panel, "TOPRIGHT", 0, 0)
+    bar:SetHeight(BAR_HEIGHT)
+    bar:Hide()
+    panel.bar = bar
+    local function ViewButton(text, value, tip)
+        local button = CreateFrame("Button", nil, bar, "UIPanelButtonTemplate")
+        button:SetSize(90, 20)
+        button:SetText(text)
+        button:SetScript("OnClick", function()
+            ns.settings.profitView = value
+            SetStatus("")
+            AH.Refresh()
+        end)
+        button:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:AddLine(tip, 1, 0.82, 0, true)
+            GameTooltip:Show()
+        end)
+        button:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        return button
+    end
+    panel.sellButton = ViewButton("Sell", "sell", "Crafts ranked by selling the item.")
+    panel.sellButton:SetPoint("LEFT", bar, "LEFT", 0, 0)
+    panel.deButton = ViewButton("Disenchant", "de",
+        "Crafts ranked by disenchanting the item and selling the mats, next to buying gear to disenchant.")
+    panel.deButton:SetPoint("LEFT", panel.sellButton, "RIGHT", 4, 0)
+    panel.banner = bar:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    panel.banner:SetPoint("LEFT", panel.deButton, "RIGHT", 12, 0)
+    panel.banner:SetPoint("RIGHT", bar, "RIGHT", -4, 0)
+    panel.banner:SetJustifyH("LEFT")
+    panel.banner:SetWordWrap(false)
 
     panel.empty = list:CreateFontString(nil, "ARTWORK", "GameFontDisable")
     panel.empty:SetPoint("CENTER")
@@ -508,7 +637,7 @@ local function BuildPanel()
     panel.create = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
     panel.create:SetSize(180, 22)
     panel.create:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", 0, 10)
-    panel.create:SetText("Create Shopping List")
+    panel.create:SetText(AH.CanMakeLists() and "Create Shopping List" or "List Reagents in Chat")
     panel.create:SetScript("OnClick", function() OnCreateClicked(1) end)
 
     local refresh = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")

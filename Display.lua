@@ -70,6 +70,54 @@ function Display.GlowRank(row)
 end
 
 ---------------------------------------------------------------------------
+-- Disenchant stripe (Enchanters): a bright purple bar down the left edge of the rows of your three best
+-- crafts to disenchant, widest for the best. Separate from the glow, which stays about selling.
+---------------------------------------------------------------------------
+Display.DE_STRIPES = {
+    { width = 5, alpha = 1.00 }, -- best
+    { width = 4, alpha = 0.90 },
+    { width = 3, alpha = 0.80 },
+}
+Display.DE_LABELS = { "Best to disenchant", "2nd best to disenchant", "3rd best to disenchant" }
+local stripes = setmetatable({}, { __mode = "k" })
+
+local function CreateStripe(row)
+    local stripe = CreateFrame("Frame", nil, row) -- takes no mouse, so the row's own hover still works
+    stripe:SetPoint("TOPLEFT", row, "TOPLEFT", 1, -2)
+    stripe:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 1, 2)
+    stripe:SetFrameLevel(row:GetFrameLevel() + 2)
+    stripe.tex = stripe:CreateTexture(nil, "OVERLAY")
+    stripe.tex:SetAllPoints(stripe)
+    stripe.tex:SetColorTexture(0.72, 0.28, 1, 1) -- bright purple
+    stripe.tex:SetBlendMode("ADD")
+    stripe:Hide()
+    return stripe
+end
+
+function Display.SetDEBadge(row, rank)
+    local stripe = stripes[row]
+    local style = rank and Display.DE_STRIPES[rank]
+    if not style then
+        if stripe then stripe.rank = nil; stripe:Hide() end
+        return
+    end
+    if not stripe then
+        stripe = CreateStripe(row)
+        stripes[row] = stripe
+    end
+    stripe:SetWidth(style.width)
+    stripe.tex:SetAlpha(style.alpha)
+    stripe.rank = rank
+    stripe:Show()
+end
+
+-- Current disenchant stripe on a row (nil when none).
+function Display.DEBadgeRank(row)
+    local stripe = stripes[row]
+    return stripe and stripe:IsShown() and stripe.rank or nil
+end
+
+---------------------------------------------------------------------------
 -- Tooltip breakdown
 ---------------------------------------------------------------------------
 local GRAY, WHITE, PURPLE = { 0.6, 0.6, 0.6 }, { 1, 1, 1 }, { 0.78, 0.6, 1 }
@@ -83,7 +131,9 @@ local function AddDisenchant(tt, de, yield)
             GRAY[1], GRAY[2], GRAY[3], true)
         return
     end
-    if de.gross then
+    if de.source == "ff" then
+        tt:AddDoubleLine("Disenchants into, after AH cut" .. items, ns.Money(de.value), 0.8, 0.8, 0.8, 1, 1, 1)
+    elseif de.gross then
         tt:AddDoubleLine("Disenchants into (average)" .. items, ns.Money(de.gross), 0.8, 0.8, 0.8, 1, 1, 1)
     else
         tt:AddDoubleLine("Disenchants into" .. items, "missing prices", 0.8, 0.8, 0.8, 1, 0.3, 0.3)
@@ -97,16 +147,63 @@ local function AddDisenchant(tt, de, yield)
             tt:AddDoubleLine(left, "no price", 0.9, 0.9, 0.9, 1, 0.3, 0.3)
         end
     end
-    if de.gross then
+    if de.source == "ff" then
+        tt:AddLine("   ForeverForge's values" .. (de.salvager and ", with the Arcane Salvager bonus" or ""),
+            GRAY[1], GRAY[2], GRAY[3])
+    elseif de.cut then
         tt:AddDoubleLine("AH cut on mats (" .. ns.Percent(ns.Cut()) .. ")", ns.Money(-de.cut), 0.8, 0.8, 0.8, 1, 0.55, 0.55)
     end
+end
+
+-- Crafting to disenchant next to buying gear to disenchant (ForeverForge's deals in the same band).
+local function AddBuyCompare(tt, res)
+    local FF = ns.ForeverForge
+    if not (FF and FF.Loaded() and res.de and res.de.roi) then return end
+    local deal = FF.BuyForItem(res.out)
+    if deal then
+        tt:AddDoubleLine("Buy & disenchant this band", ns.Percent(deal.roi) .. " return", 0.8, 0.8, 0.8, 1, 1, 1)
+        if deal.roi > res.de.roi then
+            tt:AddLine(("Buying %s at %s pays more than crafting it (ForeverForge)."):format(ns.ItemName(deal.itemID),
+                ns.Money(deal.price)), 1, 0.6, 0.2, true)
+        else
+            tt:AddLine("Crafting it pays more than buying gear in this band (ForeverForge).", 0.4, 1, 0.4, true)
+        end
+    elseif res.de.quality == 2 then
+        tt:AddLine("ForeverForge saw no gear in this band under its buy price.", GRAY[1], GRAY[2], GRAY[3], true)
+    end
+end
+
+-- Cheapest price to buy one (AH or vendor), or nil.
+local function BuyPrice(way)
+    if way.ah and way.vendor then return math.min(way.ah, way.vendor) end
+    return way.ah or way.vendor
+end
+
+-- One gray line under a reagent when there's a choice between crafting and buying it: which way is
+-- cheaper and by how much. `way` is a plan part or Engine:ReagentCost result; nil when there's no choice.
+local function ChoiceText(way, qty)
+    local buy = BuyPrice(way)
+    if way.source == "craft" then
+        if not buy then return "craft them: none for sale" end
+        return ("craft them: %s each vs %s to buy, saves %s"):format(ns.Money(way.unit or way.cost), ns.Money(buy),
+            ns.Money((buy - (way.unit or way.cost)) * qty))
+    elseif way.craftCost then
+        return ("buy them: crafting costs %s each"):format(ns.Money(way.craftCost))
+    end
+end
+
+-- "(have 9)": green when your bags and bank already cover `qty`.
+local function HaveText(itemID, qty)
+    local have = ns.ItemCount(itemID)
+    if have <= 0 then return "" end
+    return (have >= qty - 1e-6 and " |cff40ff40" or " |cff999999") .. "(have " .. have .. ")|r"
 end
 
 local function AddPlan(tt, parts, multiplier, depth)
     local indent = ("    "):rep(depth)
     for _, p in ipairs(parts) do
         local qty = p.qty * multiplier
-        local left = indent .. ns.Qty(qty) .. "x " .. ns.ItemLabel(p.item)
+        local left = indent .. ns.Qty(qty) .. "x " .. ns.ItemLabel(p.item) .. (depth == 1 and HaveText(p.item, qty) or "")
         if p.missing then
             tt:AddDoubleLine(left, "no price", 0.9, 0.9, 0.9, 1, 0.3, 0.3)
         else
@@ -118,11 +215,83 @@ local function AddPlan(tt, parts, multiplier, depth)
             else
                 tt:AddDoubleLine(left, "AH " .. total, 0.9, 0.9, 0.9, 1, 1, 1)
             end
+            local choice = ChoiceText(p, qty)
+            if choice then tt:AddLine(indent .. "   " .. choice, GRAY[1], GRAY[2], GRAY[3]) end
             if p.source == "craft" and p.plan and depth < 3 then
                 AddPlan(tt, p.plan.parts, qty / p.plan.yield, depth + 1)
             end
         end
     end
+end
+
+-- ProfitCraft section for a reagent (hovered in the profession window): every way to get it, cheapest first.
+-- `need` = how many the selected recipe uses (optional).
+function Display.AddReagentLines(tt, itemID, need)
+    local way = ns.Engine:ReagentCost(itemID)
+    tt:AddLine(" ")
+    tt:AddLine("|cffffd100ProfitCraft|r   getting " .. ns.ItemColoredName(itemID))
+    if not way then
+        tt:AddLine("No price yet: not on the AH in your last scan, no vendor seen, and you don't craft it.",
+            GRAY[1], GRAY[2], GRAY[3], true)
+        return
+    end
+    local options = {}
+    if way.craftCost then
+        local r = ns.db.recipes[way.craftRecipeID]
+        local from = {}
+        for _, reagent in ipairs(r and r.reagents or {}) do from[#from + 1] = reagent.qty .. "x " .. ns.ItemName(reagent.item) end
+        local yield = r and ns.Data.Yield(r) or 1
+        options[#options + 1] = { cost = way.craftCost, label = "Craft" .. (#from > 0 and (" from " .. table.concat(from, ", ")) or "")
+            .. (yield ~= 1 and (" (makes " .. ns.Qty(yield) .. ")") or ""), source = "craft" }
+    end
+    if way.ah then options[#options + 1] = { cost = way.ah, label = "Buy on the AH", source = "ah" } end
+    if way.vendor then options[#options + 1] = { cost = way.vendor, label = "Buy from a vendor", source = "vendor" } end
+    table.sort(options, function(a, b) return a.cost < b.cost end)
+    for i, o in ipairs(options) do
+        local bright = i == 1
+        tt:AddDoubleLine((bright and "" or "|cff999999") .. o.label .. (bright and "" or "|r"), ns.Money(o.cost) .. " each",
+            1, 1, 1, bright and 1 or 0.6, bright and 1 or 0.6, bright and 1 or 0.6)
+    end
+    if #options > 1 then
+        local best, next = options[1], options[2]
+        local verb = best.source == "craft" and "Craft it" or (best.source == "vendor" and "Buy it from a vendor" or "Buy it on the AH")
+        tt:AddLine(("%s: saves %s each over the next way."):format(verb, ns.Money(next.cost - best.cost)), 0.4, 1, 0.4, true)
+    end
+    local have = ns.ItemCount(itemID)
+    if need and need > 0 then
+        tt:AddLine(("You have %d, this recipe uses %s."):format(have, ns.Qty(need)),
+            have >= need and 0.4 or 0.9, have >= need and 1 or 0.9, have >= need and 0.4 or 0.9)
+    elseif have > 0 then
+        tt:AddLine(("You have %d."):format(have), 0.9, 0.9, 0.9)
+    end
+end
+
+-- Two short lines for a craft with a purple stripe: what it costs and makes disenchanted, then how.
+function Display.AddDisenchantNote(tt, res, rank)
+    local de = res.de
+    if not (de and de.profit) then return end
+    local steps = {}
+    if de.buyCheaper then
+        -- the same item is cheaper on the AH than making it: say so, with the numbers for buying it
+        tt:AddLine(("%s: buy it on the AH for %s (making it costs %s), profit %s (%s)"):format(Display.DE_LABELS[rank],
+            ns.Money(de.ahEach), ns.Money(de.makeEach), ns.Money(de.ahProfit), ns.Percent(de.ahRoi)),
+            PURPLE[1], PURPLE[2], PURPLE[3], true)
+        steps[1] = "buy " .. ns.ItemName(res.out) .. " on the AH"
+    else
+        local ah = de.ahEach and (" (AH " .. ns.Money(de.ahEach) .. ")") or ""
+        tt:AddLine(("%s: make it for %s%s, profit %s (%s)"):format(Display.DE_LABELS[rank], ns.Money(res.plan.cost), ah,
+            ns.Money(de.profit), ns.Percent(de.roi)), PURPLE[1], PURPLE[2], PURPLE[3], true)
+        local made = {}
+        for _, p in ipairs(res.plan.parts) do
+            if p.source == "craft" then made[#made + 1] = ns.ItemName(p.item) end
+        end
+        if #made > 0 then steps[1] = "make the " .. table.concat(made, " and ") .. " yourself" end
+        steps[#steps + 1] = "craft it"
+    end
+    steps[#steps + 1] = "disenchant it"
+    local main = de.mats and de.mats[1]
+    steps[#steps + 1] = main and ("sell the mats (mostly " .. ns.ItemName(main.item) .. ")") or "sell the mats"
+    tt:AddLine("How: " .. table.concat(steps, ", ") .. ".", 0.85, 0.85, 0.85, true)
 end
 
 -- Adds the ProfitCraft section for recipe `rid` to tooltip `tt`.
@@ -139,8 +308,8 @@ function Display.AddRecipeLines(tt, rid, opts)
         tt:AddLine(title)
     end
 
-    if not ns.HasAuctionator() then
-        tt:AddLine("Auctionator isn't loaded, so there are no prices.", 1, 0.3, 0.3, true)
+    if not ns.HasPrices() then
+        tt:AddLine("No price addon loaded (ForeverForge Auction or Auctionator), so there are no prices.", 1, 0.3, 0.3, true)
         return
     end
 
@@ -153,24 +322,19 @@ function Display.AddRecipeLines(tt, rid, opts)
 
     if opts.notLearned then tt:AddLine("You haven't learned this yet.", GRAY[1], GRAY[2], GRAY[3]) end
 
-    -- Profit and return (the better of selling the item and, for Enchanters, disenchanting it)
+    -- Purple stripe: a short note on top saying why, and how
+    if opts.deRank and Display.DE_LABELS[opts.deRank] then Display.AddDisenchantNote(tt, res, opts.deRank) end
+
+    -- Profit and return from selling the item
     local de = res.de
-    if res.profit then
-        local color = res.profit >= 0 and "|cff40ff40" or "|cffff4040"
-        local right = color .. ns.Money(res.profit) .. "|r"
-        if res.roi then right = right .. "  |cffaaaaaa(" .. ns.Percent(res.roi) .. " return)|r" end
-        local label = res.outlet == "disenchant" and "Profit per craft (disenchanted)" or "Profit per craft"
-        tt:AddDoubleLine(label, right, WHITE[1], WHITE[2], WHITE[3])
+    local function ProfitText(profit, roi)
+        local color = profit >= 0 and "|cff40ff40" or "|cffff4040"
+        local text = color .. ns.Money(profit) .. "|r"
+        if roi then text = text .. "  |cffaaaaaa(" .. ns.Percent(roi) .. " return)|r" end
+        return text
     end
-    if de and de.profit and res.sellProfit then
-        local diff = math.abs(de.profit - res.sellProfit)
-        if diff < 1 then
-            tt:AddLine("Selling it and disenchanting it come out even.", GRAY[1], GRAY[2], GRAY[3])
-        elseif res.outlet == "disenchant" then
-            tt:AddLine("Disenchant it: the mats beat selling by " .. ns.Money(diff) .. ".", PURPLE[1], PURPLE[2], PURPLE[3], true)
-        else
-            tt:AddLine("Sell it: beats disenchanting by " .. ns.Money(diff) .. ".", 0.9, 0.9, 0.9, true)
-        end
+    if res.profit then
+        tt:AddDoubleLine("Profit per craft", ProfitText(res.profit, res.roi), WHITE[1], WHITE[2], WHITE[3])
     end
 
     -- Sale side: listed price, then what the auction house keeps
@@ -183,11 +347,26 @@ function Display.AddRecipeLines(tt, rid, opts)
             tt:AddLine(("   price is %d days old, rescan the AH"):format(age), 1, 0.6, 0.2)
         end
     else
-        tt:AddLine(ns.ItemName(res.out) .. " has no AH price yet. Scan with Auctionator.", 1, 0.6, 0.2, true)
+        tt:AddLine(ns.ItemName(res.out) .. " has no AH price yet. Open the AH so ForeverForge Auction scans it (or scan with Auctionator).", 1, 0.6, 0.2, true)
     end
 
-    -- Disenchant side (only Enchanters get res.de)
-    if de then AddDisenchant(tt, de, plan.yield) end
+    -- Disenchant side (only Enchanters get res.de): its own profit, never mixed into the one above
+    if de then
+        if de.profit then
+            tt:AddDoubleLine("Profit per craft, disenchanted", ProfitText(de.profit, de.roi), PURPLE[1], PURPLE[2], PURPLE[3])
+        end
+        -- make it, or buy that same item on the AH to disenchant?
+        if de.makeEach and de.ahEach then
+            tt:AddDoubleLine("Make it  vs  buy it on the AH", ns.Money(de.makeEach) .. "  vs  " .. ns.Money(de.ahEach) .. " each",
+                0.8, 0.8, 0.8, 1, 1, 1)
+            if de.buyCheaper then
+                tt:AddLine(("Buy it on the AH to disenchant: saves %s each, profit %s (%s)."):format(
+                    ns.Money(de.makeEach - de.ahEach), ns.Money(de.ahProfit), ns.Percent(de.ahRoi)), 1, 0.6, 0.2, true)
+            end
+        end
+        AddDisenchant(tt, de, plan.yield)
+        AddBuyCompare(tt, res)
+    end
 
     -- Cost side
     if plan.complete then
@@ -200,7 +379,9 @@ function Display.AddRecipeLines(tt, rid, opts)
     -- Posting guidance. Enchanters: below what the mats fetch, disenchanting pays more than the sale.
     if res.breakEven and res.sell then
         local floor, disenchantFloor = res.breakEven, false
-        if de and de.each and de.each > floor then floor, disenchantFloor = de.each, true end
+        -- the listing price whose sale nets what disenchanting does
+        local deFloor = de and (de.net and de.net / (1 - ns.Cut()) or de.each)
+        if deFloor and deFloor > floor then floor, disenchantFloor = deFloor, true end
         -- round up so the shown price always covers costs (to the silver above 10g, where copper isn't shown)
         floor = math.ceil(floor - 1e-9)
         if floor >= 100000 then floor = math.ceil(floor / 100) * 100 end

@@ -8,19 +8,7 @@ ns.DEFAULTS = {
     minProfit = 100,  -- copper profit per craft a craft needs before it can glow (1 silver)
     ahCut = 5,        -- % of the sale price the auction house keeps
     crafts = 1,       -- Profit tab: crafts of each when building a shopping list
-
-    -- Plays tab: buying, posting and disenchanting (Options > AddOns > ProfitCraft > Buying & selling)
-    dryRun = true,        -- buttons say what they would do and spend nothing; turn off to trade for real
-    reservePct = 15,      -- % of your gold never spent (deposits, repairs, postage)
-    sessionCap = 500000,  -- copper ProfitCraft may spend per session (50 gold); 0 = only the reserve limits it
-    risk = "safe",        -- which plays are offered: "safe", "balanced" or "aggressive"
-    confidence = 95,      -- % chance a disenchant batch must have of not losing money (sets the batch size)
-    deMargin = 10,        -- % profit a green must promise over its price before it's bought to disenchant
-    salvagerBonus = 0,    -- % extra dust and essences assumed with the Arcane Salvager until it's measured
-    maxBatch = 200,       -- most items bought for one disenchant play (one Arcane Salvager lasts about 200)
-    duration = 3,         -- auction length when posting: 1, 2 or 3 (the AH's short, medium, long)
-    wheel = false,        -- scroll-down over ProfitCraft's step buttons presses them (zoom works everywhere else)
-    deAny = false,        -- the disenchant button also takes unbound greens ProfitCraft didn't buy
+    profitView = "sell", -- Profit tab for Enchanters: "sell" or "de" (crafting to disenchant)
 }
 
 -- Fraction of the sale the auction house keeps.
@@ -52,7 +40,6 @@ local pendingErrors = {} -- errors raised before saved variables load
 local announced = {}
 
 local function Now() return (time and time()) or (os and os.time and os.time()) or 0 end
-ns.Now = Now
 
 function ns.ReportError(where, err, stack)
     err = tostring(err)
@@ -136,9 +123,6 @@ ns.On("ADDON_LOADED", function(_, name)
     wipe(pendingErrors)
     while #db.errors > MAX_ERRORS do table.remove(db.errors) end
     db.diag = db.diag or {}       -- last thing each window did, for troubleshooting from the file
-    db.telemetry = db.telemetry or {} -- what your disenchants actually gave (see Telemetry.lua)
-    db.ledger = db.ledger or {}       -- what ProfitCraft bought, posted and sold (see Ledger.lua)
-    db.clock = db.clock or {}         -- prices by weekday and time of day (see Clock.lua)
     db.settings = db.settings or {}
     for key, value in pairs(ns.DEFAULTS) do
         if db.settings[key] == nil then db.settings[key] = value end
@@ -149,10 +133,6 @@ ns.On("ADDON_LOADED", function(_, name)
     local char = ProfitCraftCharDB
     char.known = char.known or {} -- [professionID] = { [recipeID] = true }
     char.profs = char.profs or {} -- [professionID] = { name, rank, max }
-    char.deQueue = char.deQueue or {}   -- [itemID] = how many ProfitCraft bought to disenchant
-    char.salvager = char.salvager or {} -- [itemID] = true when they were bought for an Arcane Salvager run
-    char.toSell = char.toSell or {}     -- [itemID] = true for things a play will post (mats, products)
-    char.convert = char.convert or {}   -- [fromItemID] = essence conversions still to do
 
     ns.db, ns.char = db, char
 end)
@@ -177,7 +157,8 @@ function ns.IsKnown(rid)
 end
 
 ---------------------------------------------------------------------------
--- Prices (Auctionator public API only)
+-- Prices: ForeverForge Auction's price book (its own automatic full scan, which also takes Auctionator's
+-- prices when they're newer) and Auctionator's public API, whichever saw the item more recently.
 ---------------------------------------------------------------------------
 local function API()
     return Auctionator and Auctionator.API and Auctionator.API.v1
@@ -185,25 +166,50 @@ end
 
 function ns.HasAuctionator() return API() ~= nil end
 
--- Auctionator's last-scanned lowest price.
-function ns.AuctionatorPrice(itemID)
-    local api = API()
-    if not api or not itemID or not api.GetAuctionPriceByItemID then return nil end
-    local ok, price = pcall(api.GetAuctionPriceByItemID, ADDON, itemID)
-    if ok and type(price) == "number" and price > 0 then return price end
+-- Is there any price addon to read?
+function ns.HasPrices()
+    return API() ~= nil or (ns.ForeverForge ~= nil and ns.ForeverForge.Loaded())
 end
 
--- Price of one on the AH: a live search from this session, else Auctionator, else TSM (see Prices.lua).
+-- Which price addons are loaded, for messages: "ForeverForge Auction", "Auctionator", or both.
+function ns.PriceSources()
+    local list = {}
+    if ns.ForeverForge and ns.ForeverForge.Loaded() then list[#list + 1] = "ForeverForge Auction" end
+    if API() then list[#list + 1] = "Auctionator" end
+    return table.concat(list, " + ")
+end
+
+local function AuctionatorQuote(itemID)
+    local api = API()
+    if not api or not api.GetAuctionPriceByItemID then return nil end
+    local ok, price = pcall(api.GetAuctionPriceByItemID, ADDON, itemID)
+    if not (ok and type(price) == "number" and price > 0) then return nil end
+    local age
+    if api.GetAuctionAgeByItemID then
+        local okAge, a = pcall(api.GetAuctionAgeByItemID, ADDON, itemID)
+        if okAge and type(a) == "number" then age = a end
+    end
+    return price, age
+end
+
+-- Lowest buyout and how many whole days ago it was seen (age may be nil), or nil.
+function ns.AHQuote(itemID)
+    if not itemID then return nil end
+    local ffPrice, ffAge
+    if ns.ForeverForge then ffPrice, ffAge = ns.ForeverForge.Price(itemID) end
+    local atPrice, atAge = AuctionatorQuote(itemID)
+    if ffPrice and atPrice and (atAge or math.huge) < (ffAge or math.huge) then return atPrice, atAge end
+    if ffPrice then return ffPrice, ffAge end
+    return atPrice, atAge
+end
+
 function ns.AHPrice(itemID)
-    if ns.Prices then return (ns.Prices.Get(itemID)) end
-    return ns.AuctionatorPrice(itemID)
+    return (ns.AHQuote(itemID))
 end
 
 function ns.AHAge(itemID)
-    local api = API()
-    if not api or not itemID or not api.GetAuctionAgeByItemID then return nil end
-    local ok, age = pcall(api.GetAuctionAgeByItemID, ADDON, itemID)
-    if ok and type(age) == "number" then return age end
+    local price, age = ns.AHQuote(itemID)
+    return price and age or nil
 end
 
 function ns.VendorPrice(itemID)
