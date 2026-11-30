@@ -123,6 +123,8 @@ end
 --   mats     { item, min, max, chance, avg (expected count), unit (AH price, nil = no price) }
 --   each     expected AH value of the mats from one item, before the AH cut (nil when a mat has no price)
 --   unknown  true for a bracket whose mats nobody knows yet (mats empty, each nil)
+--   source   "ff" when ForeverForge Auction valued it: then each = net = value per item already after the
+--            AH cut, and each mat's unit is after the cut too
 function Disenchant.Evaluate(itemID)
     if not itemID then return nil end
     local _, _, _, _, _, classID = ns.ItemInstant(itemID)
@@ -144,6 +146,15 @@ function Disenchant.Evaluate(itemID)
         local row = Band(quality == RARE_Q and RARE or EPIC, itemLevel)
         if not row[2] then return { mats = mats, unknown = true, quality = quality, itemLevel = itemLevel } end
         mats[1] = Mat(row[2], 1)
+    end
+
+    -- With ForeverForge Auction: its value (your own disenchant odds once it has learned them, the Arcane
+    -- Salvager bonus, mats after the cut), so crafting and buying to disenchant are judged alike.
+    local ff = ns.ForeverForge and ns.ForeverForge.Disenchant(itemID)
+    if ff and #ff.mats > 0 then
+        table.sort(ff.mats, function(a, b) return a.chance > b.chance end)
+        return { mats = ff.mats, each = ff.net, net = ff.net, source = "ff", salvager = ff.salvager,
+            quality = quality, itemLevel = itemLevel }
     end
 
     local each = 0

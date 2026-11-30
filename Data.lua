@@ -197,5 +197,5 @@ end
 ns.On("MERCHANT_SHOW", function() ns.Debounce("merchant", 0.5, Data.ScanMerchant) end)
 ns.On("MERCHANT_UPDATE", function() ns.Debounce("merchant", 0.5, Data.ScanMerchant) end)
 
--- Auctionator records prices while the AH is open; re-evaluate once it closes.
+-- ForeverForge Auction and Auctionator record prices while the AH is open; re-evaluate once it closes.
 ns.On("AUCTION_HOUSE_CLOSED", function() ns.Engine:Invalidate() end)

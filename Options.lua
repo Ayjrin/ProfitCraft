@@ -80,7 +80,7 @@ local function Build()
     title:SetText("ProfitCraft")
     local intro = Note(panel, title,
         "Decides which crafts get the gold, silver and bronze glows in the profession window, at trainers, " ..
-        "on auction house recipes and in the AH Profit tab. Prices come from Auctionator.", -8)
+        "on auction house recipes and in the AH Profit tab. Prices come from ForeverForge Auction or Auctionator.", -8)
 
     -- Rank glows by
     local rankLabel = panel:CreateFontString(nil, "ARTWORK", "GameFontNormal")

@@ -1,17 +1,18 @@
 -- ProfitCraft: cost and profit of recipes, including multi-step chains.
 --
 -- Every reagent is valued at the cheapest of:
---   * buying it on the auction house (Auctionator's last scanned price)
+--   * buying it on the auction house (the newest of ForeverForge Auction's and Auctionator's lowest price)
 --   * buying it from a vendor (recorded when you open a merchant)
 --   * crafting it yourself with a recipe you know, valued recursively the same way
--- A product is valued sold on the AH or, for Enchanters, disenchanted and its mats sold: whichever pays more.
+-- A product is valued sold on the AH. For Enchanters its disenchant value is worked out alongside and ranked
+-- on its own (Engine:DisenchantRanks), so it never changes the selling numbers.
 local _, ns = ...
 
 local Engine = {}
 ns.Engine = Engine
 
 local MAX_DEPTH = 4 -- crafting steps below the final product
-local EXPIRE = 60   -- seconds before prices are re-read from Auctionator
+local EXPIRE = 60   -- seconds before prices are re-read from the price addons
 
 local memo, results, rankings = {}, {}, {}
 local producers
@@ -23,6 +24,7 @@ local impure = 0 -- bumped when a result depended on a cycle or depth cut, so it
 function Engine:Invalidate()
     wipe(memo); wipe(results); wipe(rankings)
     producers = nil
+    if ns.ForeverForge then ns.ForeverForge.Forget() end
     ns.FireDataChanged()
 end
 
@@ -62,6 +64,7 @@ local function UnitCost(itemID, depth)
 
     local before = impure
     local list = producers[itemID]
+    local craft -- cheapest way to make it yourself, even when buying is cheaper (shown as the alternative)
     if list then
         if depth < MAX_DEPTH then
             visiting[itemID] = true
@@ -69,8 +72,8 @@ local function UnitCost(itemID, depth)
                 local plan = RecipeCost(rid, depth + 1)
                 if plan and plan.complete and plan.yield > 0 then
                     local each = plan.cost / plan.yield
-                    if not best or each < best.cost then
-                        best = { cost = each, source = "craft", recipeID = rid, plan = plan }
+                    if not craft or each < craft.cost then
+                        craft = { cost = each, source = "craft", recipeID = rid, plan = plan }
                     end
                 end
             end
@@ -79,9 +82,25 @@ local function UnitCost(itemID, depth)
             impure = impure + 1
         end
     end
+    if craft and (not best or craft.cost < best.cost) then best = craft end
+
+    -- Every way to get it, for "craft it or buy it?" in tooltips:
+    --   ah, vendor  price each (nil = no price)    craftCost, craftRecipeID  making it yourself (nil = you can't)
+    if best then
+        best.ah, best.vendor = ah, vendor
+        if craft then best.craftCost, best.craftRecipeID = craft.cost, craft.recipeID end
+    end
 
     if impure == before then memo[itemID] = best or false end
     return best
+end
+
+-- Cheapest way to get one `itemID` (see UnitCost): { cost, source = "ah"/"vendor"/"craft", ah, vendor,
+-- craftCost, craftRecipeID, plan }, or nil when there's no way priced.
+function Engine:ReagentCost(itemID)
+    if not ns.db or not itemID then return nil end
+    Ensure()
+    return UnitCost(itemID, 0)
 end
 
 RecipeCost = function(rid, depth)
@@ -93,6 +112,7 @@ RecipeCost = function(rid, depth)
         local unit = UnitCost(reagent.item, depth)
         if unit then
             part.unit, part.source, part.recipeID, part.plan = unit.cost, unit.source, unit.recipeID, unit.plan
+            part.ah, part.vendor, part.craftCost = unit.ah, unit.vendor, unit.craftCost
             plan.cost = plan.cost + unit.cost * reagent.qty
         else
             part.missing = true
@@ -115,7 +135,8 @@ function Engine:EnchantingSkill()
     return enchantingSkill
 end
 
--- Full evaluation of one recipe as a final product sold on the AH (or, for Enchanters, disenchanted).
+-- Full evaluation of one recipe. The headline numbers are always for selling the item; for Enchanters the
+-- disenchant side is worked out alongside in res.de and never changes them (see Engine:DisenchantRanking).
 -- Returns nil for recipes that don't make an item.
 function Engine:Evaluate(rid)
     if not ns.db then return nil end
@@ -135,42 +156,49 @@ function Engine:Evaluate(rid)
 
     -- res fields (copper unless noted):
     --   sell       AH price of one product
-    --   sellGross  what the crafted batch lists for (sell x number made)
-    --   sellCut    what the auction house keeps of that
-    --   sellValue  sellGross - sellCut
-    --   sellProfit sellValue - reagent cost
-    --   sellRoi    sellProfit / reagent cost (fraction; 0.9 = 90% return)
-    --   de         Enchanters only: the batch disenchanted and its mats sold (see Disenchant.Evaluate),
-    --              plus gross / cut / value / profit / roi like the sell side
-    --   outlet     "sell" or "disenchant": whichever makes more
-    --   gross, cut, value, profit, roi   the outlet's numbers; ranking and glows use these
+    --   gross      what the crafted batch lists for (sell x number made)
+    --   cut        what the auction house keeps of that
+    --   value      gross - cut
+    --   profit     value - reagent cost (selling the item: glows, Profit tab, tooltips)
+    --   roi        profit / reagent cost (fraction; 0.9 = 90% return)
+    --   de         Enchanters only: the batch disenchanted (see Disenchant.Evaluate) with
+    --              value (after the AH cut), profit and roi of its own
     --   breakEven  lowest listing price per item that still covers reagents + cut
-    local res = { recipeID = rid, out = r.out, plan = plan, sell = ns.AHPrice(r.out), outlet = "sell" }
+    local res = { recipeID = rid, out = r.out, plan = plan, sell = ns.AHPrice(r.out) }
     local cut = ns.Cut()
     if res.sell then
-        res.sellGross = res.sell * plan.yield
-        res.sellCut = res.sellGross * cut
-        res.sellValue = res.sellGross - res.sellCut
-        if plan.complete then res.sellProfit, res.sellRoi = ProfitAndReturn(res.sellValue, plan.cost) end
+        res.gross = res.sell * plan.yield
+        res.cut = res.gross * cut
+        res.value = res.gross - res.cut
+        if plan.complete then res.profit, res.roi = ProfitAndReturn(res.value, plan.cost) end
     end
+    -- the old names, for anything that still reads them
+    res.sellGross, res.sellCut, res.sellValue, res.sellProfit, res.sellRoi = res.gross, res.cut, res.value, res.profit, res.roi
 
     local de = enchantingSkill and ns.Disenchant.Evaluate(r.out)
     if de then
         if de.each then
             de.gross = de.each * plan.yield
-            de.cut = de.gross * cut
-            de.value = de.gross - de.cut
+            if de.net then
+                de.value = de.net * plan.yield -- ForeverForge's value is already after the cut
+            else
+                de.cut = de.gross * cut
+                de.value = de.gross - de.cut
+            end
             if plan.complete then de.profit, de.roi = ProfitAndReturn(de.value, plan.cost) end
+            -- Make it or buy that same item on the AH to disenchant? (per item)
+            --   makeEach  reagent cost of one    ahEach  its AH price    buyCheaper  true when the AH wins
+            --   ahProfit, ahRoi  disenchanting one bought on the AH
+            if res.sell and plan.yield > 0 then
+                de.ahEach = res.sell
+                de.ahProfit, de.ahRoi = ProfitAndReturn(de.value / plan.yield, res.sell)
+                if plan.complete then
+                    de.makeEach = plan.cost / plan.yield
+                    de.buyCheaper = res.sell < de.makeEach
+                end
+            end
         end
         res.de = de
-    end
-
-    if de and de.profit and (not res.sellProfit or de.profit > res.sellProfit) then
-        res.outlet = "disenchant"
-        res.gross, res.cut, res.value, res.profit, res.roi = de.gross, de.cut, de.value, de.profit, de.roi
-    else
-        res.gross, res.cut, res.value = res.sellGross, res.sellCut, res.sellValue
-        res.profit, res.roi = res.sellProfit, res.sellRoi
     end
 
     if plan.complete and plan.yield > 0 and cut < 1 then
@@ -235,6 +263,42 @@ function Engine:GlowRanks(recipeIDs)
     return ranks, list, relaxed
 end
 
+---------------------------------------------------------------------------
+-- Crafting to disenchant (Enchanters). Ranked apart from selling, with the same thresholds and order,
+-- so the sell glows never change. Entries: { recipeID, out, plan, profit, roi, value, res, de }.
+---------------------------------------------------------------------------
+local function DisenchantEntry(res)
+    local de = res and res.de
+    if not (de and de.profit) then return nil end
+    return { recipeID = res.recipeID, out = res.out, plan = res.plan, profit = de.profit, roi = de.roi,
+        value = de.value, res = res, de = de }
+end
+
+function Engine:DisenchantRank(recipeIDs, filter)
+    local list = {}
+    for _, rid in ipairs(recipeIDs) do
+        local entry = DisenchantEntry(self:Evaluate(rid))
+        if entry and entry.profit > 0 and (not filter or Engine.Qualifies(entry, filter == "return")) then
+            list[#list + 1] = entry
+        end
+    end
+    table.sort(list, Engine.Compare)
+    return list
+end
+
+-- recipeID -> 1/2/3 for the best crafts to disenchant, plus the ranked list (relaxed like GlowRanks).
+function Engine:DisenchantRanks(recipeIDs)
+    if not self:EnchantingSkill() then return {}, {}, false end
+    local list, relaxed = self:DisenchantRank(recipeIDs, true), false
+    if #list == 0 then
+        list = self:DisenchantRank(recipeIDs, "return")
+        relaxed = #list > 0
+    end
+    local ranks = {}
+    for i = 1, math.min(ns.Display.MAX_RANK, #list) do ranks[list[i].recipeID] = i end
+    return ranks, list, relaxed
+end
+
 -- Intermediate recipes used by a plan ("this is a step in your best craft").
 local function CollectSteps(plan, rank, topID, steps)
     if not plan then return end
@@ -260,7 +324,9 @@ function Engine:ProfessionRanking(profID)
     for i = 1, math.min(ns.Display.MAX_RANK, #list) do
         CollectSteps(list[i].plan, i, list[i].recipeID, steps)
     end
-    cached = { list = list, ranks = ranks, steps = steps, relaxed = relaxed, known = #ids }
+    local deRanks, deList = self:DisenchantRanks(ids)
+    cached = { list = list, ranks = ranks, steps = steps, relaxed = relaxed, known = #ids,
+        deRanks = deRanks, deList = deList }
     rankings[profID] = cached
     return cached
 end

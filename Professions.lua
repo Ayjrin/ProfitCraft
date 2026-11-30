@@ -1,4 +1,5 @@
--- ProfitCraft: glows + tooltips on the profession window's recipe list.
+-- ProfitCraft: glows + tooltips on the profession window's recipe list. Enchanters also get a
+-- purple stripe down the left edge of their three best crafts to disenchant.
 local _, ns = ...
 
 local Professions = { hooked = false }
@@ -48,11 +49,65 @@ local function ShowTooltip(row)
         rank = ranking and ranking.ranks[info.recipeID],
         relaxed = ranking and ranking.relaxed,
         step = ranking and ranking.steps[info.recipeID],
+        deRank = ranking and ranking.deRanks[info.recipeID],
         notLearned = info.learned == false,
     })
 end
 
 local function OnEnter(row) ns.Safe("profession tooltip", ShowTooltip, row) end
+
+---------------------------------------------------------------------------
+-- Item tooltips inside the profession window's recipe details: the product gets the full breakdown,
+-- each reagent gets every way to get it (craft / AH / vendor) and which is cheaper.
+---------------------------------------------------------------------------
+local function InsideProfessions(frame)
+    for _ = 1, 30 do
+        if not frame then return false end
+        if frame == ProfessionsFrame then return true end
+        frame = frame.GetParent and frame:GetParent() or nil
+    end
+    return false
+end
+
+local function SelectedRecipeID()
+    local page = ProfessionsFrame and ProfessionsFrame.CraftingPage
+    local form = page and page.SchematicForm
+    if not form then return nil end
+    if form.GetRecipeInfo then
+        local ok, info = pcall(form.GetRecipeInfo, form)
+        if ok and type(info) == "table" and info.recipeID then return info.recipeID end
+    end
+    local info = form.currentRecipeInfo
+    return type(info) == "table" and info.recipeID or nil
+end
+
+-- Called for every item tooltip (RecipeItems.lua's hook). Returns true when it added a section.
+function Professions.ItemTooltip(tt, itemID)
+    if tt ~= GameTooltip or not ns.IsReady() or not (ProfessionsFrame and ProfessionsFrame:IsShown()) then return false end
+    local owner = tt.GetOwner and tt:GetOwner()
+    if not owner or rowHooked[owner] or not InsideProfessions(owner) then return false end -- list rows add their own
+    local rid = SelectedRecipeID()
+    local r = rid and ns.db.recipes[rid]
+    if not r then return false end
+    if r.out == itemID then
+        local ok, ranking = ns.Safe("profession glows", CurrentRanking)
+        if not ok then ranking = nil end
+        ns.Display.AddRecipeLines(tt, rid, {
+            rank = ranking and ranking.ranks[rid],
+            relaxed = ranking and ranking.relaxed,
+            step = ranking and ranking.steps[rid],
+            deRank = ranking and ranking.deRanks[rid],
+        })
+        return true
+    end
+    for _, reagent in ipairs(r.reagents or {}) do
+        if reagent.item == itemID then
+            ns.Display.AddReagentLines(tt, itemID, reagent.qty)
+            return true
+        end
+    end
+    return false
+end
 
 local function OnLeave(row)
     if GameTooltip:IsOwned(row) then GameTooltip:Hide() end
@@ -72,16 +127,20 @@ function Professions.Paint()
     box:ForEachFrame(HookRow)
     local ok, ranking = ns.Safe("profession glows", CurrentRanking)
     if not ok then ranking = nil end
-    local rows, glowing = 0, 0
+    local rows, glowing, badges = 0, 0, 0
     box:ForEachFrame(function(row)
         local info = RowRecipeInfo(row)
-        local rank = info and info.recipeID and ranking and ranking.ranks[info.recipeID] or nil
+        local rid = info and info.recipeID
+        local rank = rid and ranking and ranking.ranks[rid] or nil
+        local deRank = rid and ranking and ranking.deRanks[rid] or nil
         if info then rows = rows + 1 end
         if rank then glowing = glowing + 1 end
-        ns.Display.SetGlow(row, rank, ROW_ATLAS)
+        if deRank then badges = badges + 1 end
+        ns.Display.SetGlow(row, rank, ROW_ATLAS)       -- selling
+        ns.Display.SetDEBadge(row, deRank)             -- crafting to disenchant (Enchanters)
     end)
     ns.db.diag.professions = {
-        prof = ns.Data.CurrentProfession(), foreign = ns.Data.IsForeign(), rows = rows, glowing = glowing,
+        prof = ns.Data.CurrentProfession(), foreign = ns.Data.IsForeign(), rows = rows, glowing = glowing, badges = badges,
         known = ranking and ranking.known, profitable = ranking and #ranking.list, relaxed = ranking and ranking.relaxed,
     }
 end

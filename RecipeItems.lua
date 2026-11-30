@@ -121,7 +121,15 @@ local function OnItemTooltip(tt, itemID)
     if not ns.IsReady() or not itemID then return end
     if tt ~= GameTooltip and tt ~= ItemRefTooltip then return end
     if handled[tt] == itemID then return end
-    if not RecipeItems.IsRecipeItem(itemID) then return end
+    if not RecipeItems.IsRecipeItem(itemID) then
+        -- products and reagents in the profession window's recipe details
+        local ok, added = ns.Safe("profession item tooltip", ns.Professions.ItemTooltip, tt, itemID)
+        if ok and added then
+            handled[tt] = itemID
+            tt:Show()
+        end
+        return
+    end
     handled[tt] = itemID
 
     local rid = RecipeItems.Lookup(itemID)

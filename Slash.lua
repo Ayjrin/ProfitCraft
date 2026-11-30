@@ -3,6 +3,7 @@
 --   /craftprofit options  open the settings page
 --   /craftprofit status   what ProfitCraft has learned so far (for troubleshooting)
 --   /craftprofit why      per profession: why crafts glow or don't (prices, profit, the glow bar)
+--   /craftprofit de       Enchanters: top 5 crafts to disenchant, next to buying gear to disenchant
 --   /craftprofit errors   errors recorded this and earlier sessions ("errors clear" forgets them)
 --   /craftprofit reset    forget this character's known recipes (re-open profession windows after)
 local _, ns = ...
@@ -16,15 +17,54 @@ local function Top()
     end
     local list = ns.Engine:Rank(ids)
     if #list == 0 then
-        ns.Print("Nothing profitable right now. Scan the AH with Auctionator for fresh prices.")
+        ns.Print("Nothing profitable right now. Open the AH so ForeverForge Auction scans it (or scan with Auctionator) for fresh prices.")
         return
     end
     for i = 1, math.min(5, #list) do
         local res = list[i]
         local r = ns.db.recipes[res.recipeID]
         local prof = r.prof and ns.char.profs[r.prof]
-        ns.Print(("%d. %s  |cff40ff40%s|r (%s)%s  |cff999999%s|r"):format(i, ns.ItemLabel(res.out), ns.Money(res.profit),
-            ns.Percent(res.roi), res.outlet == "disenchant" and "  |cffc799ffdisenchanted|r" or "", prof and prof.name or ""))
+        ns.Print(("%d. %s  |cff40ff40%s|r (%s)  |cff999999%s|r"):format(i, ns.ItemLabel(res.out), ns.Money(res.profit),
+            ns.Percent(res.roi), prof and prof.name or ""))
+    end
+end
+
+-- Crafting to disenchant, best first, each next to buying gear in its band to disenchant (ForeverForge).
+local function TopDisenchant()
+    if not ns.Engine:EnchantingSkill() then
+        ns.Print("Disenchant rankings are for Enchanters.")
+        return
+    end
+    local ids = {}
+    for rid in pairs(ns.KnownSet()) do ids[#ids + 1] = rid end
+    local list = ns.Engine:DisenchantRank(ids)
+    local FF = ns.ForeverForge
+    local hasFF = FF and FF.Loaded()
+    if #list == 0 then
+        ns.Print("Nothing you craft makes a profit disenchanted right now.")
+    end
+    for i = 1, math.min(5, #list) do
+        local e = list[i]
+        local deal = hasFF and FF.BuyForItem(e.out)
+        local versus = e.de.buyCheaper and ("  |cffff9933cheaper to buy on the AH (%s vs %s to make)|r")
+            :format(ns.Money(e.de.ahEach), ns.Money(e.de.makeEach)) or ""
+        if deal then
+            versus = versus .. (deal.roi > (e.roi or 0) and ("  |cffff9933buying this band pays %s|r"):format(ns.Percent(deal.roi))
+                or ("  |cff999999buying this band: %s|r"):format(ns.Percent(deal.roi)))
+        end
+        ns.Print(("%d. %s  |cffc799ff%s|r (%s)%s"):format(i, ns.ItemLabel(e.out), ns.Money(e.profit), ns.Percent(e.roi), versus))
+    end
+    if not hasFF then
+        ns.Print("Add ForeverForge Auction to compare with buying gear to disenchant.")
+        return
+    end
+    local buys = FF.Buys()
+    local best = buys and buys.best
+    if best then
+        ns.Print(("Best buy & disenchant (ForeverForge): %s at %s, |cff40ff40%s|r (%s return), %d deal(s) in your last scan.")
+            :format(ns.ItemLabel(best.itemID), ns.Money(best.price), ns.Money(best.profit), ns.Percent(best.roi), buys.count))
+    else
+        ns.Print("ForeverForge saw no gear worth buying to disenchant in your last scan.")
     end
 end
 
@@ -32,7 +72,7 @@ local function Status()
     local recipes, vendor = 0, 0
     for _ in pairs(ns.db.recipes) do recipes = recipes + 1 end
     for _ in pairs(ns.db.vendor) do vendor = vendor + 1 end
-    ns.Print("Auctionator: " .. (ns.HasAuctionator() and "|cff40ff40found|r" or "|cffff4040missing|r"))
+    ns.Print("Prices: " .. (ns.HasPrices() and ("|cff40ff40" .. ns.PriceSources() .. "|r") or "|cffff4040no price addon|r"))
     ns.Print(("Recipes seen: %d   Vendor prices: %d"):format(recipes, vendor))
     for profID, p in pairs(ns.char.profs) do
         local count = 0
@@ -49,6 +89,8 @@ local function Status()
     ns.Print("LibAHTab: " .. ((LibStub and LibStub("LibAHTab-1-0", true)) and "found" or "missing"))
     local enchanting = ns.Disenchant.PlayerSkill()
     ns.Print("Disenchant values: " .. (enchanting and ("on (Enchanting " .. enchanting .. ")") or "off (no Enchanting)"))
+    ns.Print("ForeverForge Auction: " .. (ns.ForeverForge.Loaded() and "|cff40ff40found|r (disenchant values and buy deals)"
+        or "not loaded (ProfitCraft's own disenchant tables)"))
     if #ns.db.errors > 0 then ns.Print(("|cffff6060%d error(s) recorded.|r /craftprofit errors"):format(#ns.db.errors)) end
 end
 
@@ -72,22 +114,26 @@ local function Why()
                     if res.profit and res.profit > 0 then profitable = profitable + 1 end
                     if ns.Engine.Qualifies(res, true) then returnOK = returnOK + 1 end
                     if ns.Engine.Qualifies(res) then both = both + 1 end
-                    if res.outlet == "disenchant" and res.profit > 0 then disenchant = disenchant + 1 end
+                    if res.de and res.de.profit and res.de.profit > 0 then disenchant = disenchant + 1 end
                 end
             end
             ns.Print(("|cffffd100%s|r %s: %d known, %d make items, %d priced, %d profitable, %d clear the return, %d clear both%s")
                 :format(p.name or profID, tostring(p.rank), #ids, items, priced, profitable, returnOK, both,
-                    disenchant > 0 and (", %d pay more disenchanted"):format(disenchant) or ""))
+                    disenchant > 0 and (", %d profitable disenchanted"):format(disenchant) or ""))
             local ranking = ns.Engine:ProfessionRanking(profID)
             for i = 1, math.min(3, #ranking.list) do
                 local res = ranking.list[i]
-                ns.Print(("   %d. %s  %s (%s)%s%s"):format(i, ns.ItemLabel(res.out), ns.Money(res.profit), ns.Percent(res.roi),
-                    res.outlet == "disenchant" and "  |cffc799ffdisenchanted|r" or "",
+                ns.Print(("   %d. %s  %s (%s)%s"):format(i, ns.ItemLabel(res.out), ns.Money(res.profit), ns.Percent(res.roi),
                     ranking.relaxed and "  |cffaaaaaaunder your profit bar|r" or ""))
+            end
+            for i = 1, math.min(3, #ranking.deList) do
+                local e = ranking.deList[i]
+                ns.Print(("   |cffc799ffdisenchant %d.|r %s  %s (%s)"):format(i, ns.ItemLabel(e.out), ns.Money(e.profit),
+                    ns.Percent(e.roi)))
             end
             if #ranking.list == 0 then
                 if priced < items then
-                    ns.Print("   Nothing glows. Some products have no AH price: scan with Auctionator.")
+                    ns.Print("   Nothing glows. Some products have no AH price: open the AH so ForeverForge Auction scans it (or scan with Auctionator).")
                 elseif profitable == 0 then
                     ns.Print("   Nothing glows: no known craft makes money at current prices.")
                 else
@@ -126,6 +172,8 @@ SlashCmdList.PROFITCRAFT = function(msg)
         Status()
     elseif msg == "why" then
         Why()
+    elseif msg == "de" or msg == "disenchant" then
+        TopDisenchant()
     elseif msg == "errors" then
         Errors()
     elseif msg == "errors clear" then

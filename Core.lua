@@ -8,6 +8,7 @@ ns.DEFAULTS = {
     minProfit = 100,  -- copper profit per craft a craft needs before it can glow (1 silver)
     ahCut = 5,        -- % of the sale price the auction house keeps
     crafts = 1,       -- Profit tab: crafts of each when building a shopping list
+    profitView = "sell", -- Profit tab for Enchanters: "sell" or "de" (crafting to disenchant)
 }
 
 -- Fraction of the sale the auction house keeps.
@@ -156,7 +157,8 @@ function ns.IsKnown(rid)
 end
 
 ---------------------------------------------------------------------------
--- Prices (Auctionator public API only)
+-- Prices: ForeverForge Auction's price book (its own automatic full scan, which also takes Auctionator's
+-- prices when they're newer) and Auctionator's public API, whichever saw the item more recently.
 ---------------------------------------------------------------------------
 local function API()
     return Auctionator and Auctionator.API and Auctionator.API.v1
@@ -164,18 +166,50 @@ end
 
 function ns.HasAuctionator() return API() ~= nil end
 
-function ns.AHPrice(itemID)
+-- Is there any price addon to read?
+function ns.HasPrices()
+    return API() ~= nil or (ns.ForeverForge ~= nil and ns.ForeverForge.Loaded())
+end
+
+-- Which price addons are loaded, for messages: "ForeverForge Auction", "Auctionator", or both.
+function ns.PriceSources()
+    local list = {}
+    if ns.ForeverForge and ns.ForeverForge.Loaded() then list[#list + 1] = "ForeverForge Auction" end
+    if API() then list[#list + 1] = "Auctionator" end
+    return table.concat(list, " + ")
+end
+
+local function AuctionatorQuote(itemID)
     local api = API()
-    if not api or not itemID or not api.GetAuctionPriceByItemID then return nil end
+    if not api or not api.GetAuctionPriceByItemID then return nil end
     local ok, price = pcall(api.GetAuctionPriceByItemID, ADDON, itemID)
-    if ok and type(price) == "number" and price > 0 then return price end
+    if not (ok and type(price) == "number" and price > 0) then return nil end
+    local age
+    if api.GetAuctionAgeByItemID then
+        local okAge, a = pcall(api.GetAuctionAgeByItemID, ADDON, itemID)
+        if okAge and type(a) == "number" then age = a end
+    end
+    return price, age
+end
+
+-- Lowest buyout and how many whole days ago it was seen (age may be nil), or nil.
+function ns.AHQuote(itemID)
+    if not itemID then return nil end
+    local ffPrice, ffAge
+    if ns.ForeverForge then ffPrice, ffAge = ns.ForeverForge.Price(itemID) end
+    local atPrice, atAge = AuctionatorQuote(itemID)
+    if ffPrice and atPrice and (atAge or math.huge) < (ffAge or math.huge) then return atPrice, atAge end
+    if ffPrice then return ffPrice, ffAge end
+    return atPrice, atAge
+end
+
+function ns.AHPrice(itemID)
+    return (ns.AHQuote(itemID))
 end
 
 function ns.AHAge(itemID)
-    local api = API()
-    if not api or not itemID or not api.GetAuctionAgeByItemID then return nil end
-    local ok, age = pcall(api.GetAuctionAgeByItemID, ADDON, itemID)
-    if ok and type(age) == "number" then return age end
+    local price, age = ns.AHQuote(itemID)
+    return price and age or nil
 end
 
 function ns.VendorPrice(itemID)

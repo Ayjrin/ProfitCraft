@@ -1,7 +1,7 @@
 # ProfitCraft
 
-A World of Warcraft: Forever addon that tells you what's most profitable to craft, using Auctionator's
-auction house prices and your own profession data. Profit is figured through multi-step chains
+A World of Warcraft: Forever addon that tells you what's most profitable to craft, using auction house
+prices from ForeverForge Auction or Auctionator and your own profession data. Profit is figured through multi-step chains
 (ore → bars → final item), and it recommends only crafts you can actually make. It stays out of the way:
 no new windows, just glows and tooltips on the game's existing menus, plus one AH tab.
 
@@ -10,7 +10,9 @@ no new windows, just glows and tooltips on the game's existing menus, plus one A
 
 ## Install
 
-Needs **[Auctionator](https://www.curseforge.com/wow/addons/auctionator)** for prices and shopping lists.
+Needs a price addon: **ForeverForge Auction** (scans the AH by itself when you open it) and/or
+**[Auctionator](https://www.curseforge.com/wow/addons/auctionator)**. Either one is enough; see
+[Which price addons?](#which-price-addons) below.
 **What's Training?** (by Sveng) is optional: with it, its Professions tab gets glows too.
 
 The addon goes in WoW Forever's AddOns folder, in a folder named exactly `ProfitCraft`:
@@ -32,7 +34,7 @@ Update later with `git pull` inside the `ProfitCraft` folder, then `/reload` in 
 
 ## First-time setup
 
-1. **Scan the AH** with Auctionator (full scan), so there are prices.
+1. **Open the AH once** so ForeverForge Auction scans it (or scan with Auctionator), so there are prices.
 2. **Open each profession window once.** That's how ProfitCraft learns your recipes, including the
    unlearned ones, which trainer and recipe recommendations need.
 3. **Open a trade goods vendor once.** Vendor prices (thread, vials, flux) are recorded automatically.
@@ -49,7 +51,7 @@ Re-scan the AH now and then; tooltips warn when a price is 2+ days old.
 | **What's Training → Professions tab** (the side tab What's Training adds to the profession window) | Gold/silver/bronze on the recipes in its **Available now** section: what to go train or buy first, from any source (trainer, vendor, drop, quest). Follows its search and filters. Hover adds the breakdown, the training cost (or the recipe item's AH price) and the payback. Needs What's Training; does nothing without it. |
 | **Recipe items** (patterns, plans, formulas, anywhere: bags, AH, vendors, chat links) | What it teaches, profit per craft, what the recipe item itself sells for, and a verdict: learn it, sell it, already known, not your profession, or needs more skill. |
 | **AH browse results** (e.g. the Recipes category) | Gold/silver/bronze on the best recipe items you can learn right now (your skill meets the item's "Requires X (N)" line and you don't know it yet). |
-| **AH → Profit tab** | Every profitable craft you know, with sortable columns: Craft, Profession, Reagent cost, Sells for, (Disenchant, for Enchanters), AH cut, Profit, Return. Tick crafts, set "Crafts of each", press **Create Shopping List** to get an Auctionator shopping list of the reagents. |
+| **AH → Profit tab** | Every profitable craft you know, with sortable columns: Craft, Profession, Reagent cost, Sells for, AH cut, Profit, Return. Tick crafts, set "Crafts of each", press **Create Shopping List** to get an Auctionator shopping list of the reagents (without Auctionator: **List Reagents in Chat**). Enchanters get a **Sell / Disenchant** switch (below). |
 
 ### Disenchanting (Enchanters only)
 
@@ -57,18 +59,51 @@ If you have Enchanting, every craft that makes a green, blue or purple armor or 
 **disenchanted**: what its dust, essences and shards would sell for on the AH, on average. Without Enchanting
 none of this appears anywhere.
 
-- **Profit is the better of the two**: sell the item, or disenchant it and sell the mats. So gold/silver/bronze,
-  the Profit tab and `/craftprofit` already point at crafts worth making to disenchant.
-- **Tooltip**: "Profit per craft (disenchanted)" when that's the better one, a one-line verdict ("Disenchant it:
-  the mats beat selling by 1s 50c" or "Sell it: ..."), then the mats: chance, count and average value of each,
-  and the AH cut on them. "Don't sell below" rises to the mats' value, since below that disenchanting pays more.
-- **Profit tab**: a **Disenchant** column next to Sells for. Whichever of the two makes more is bright, the other
-  dimmed. Sort by it to see what's worth making for mats.
+Selling stays exactly as it was: **gold/silver/bronze glows, "Profit per craft" and the Sell view are always
+about selling the item.** Disenchanting is ranked on its own:
+
+- **Profession window**: a **purple stripe down the left edge** of the rows of your three best crafts to
+  disenchant in that profession, brightest and widest for the best (same order and thresholds as the glows:
+  return or profit, minimum return, minimum profit). Hover says which rank.
+- **Tooltip**: "Profit per craft" (selling), then "Profit per craft, disenchanted" with the mats (chance, count,
+  value of each) and, with ForeverForge Auction, how buying gear in the same band to disenchant compares.
+  "Don't sell below" rises to the mats' value, since below that disenchanting pays more.
+- **AH → Profit tab → Disenchant**: only crafts that can be disenchanted, ranked by profit disenchanted. Columns:
+  Reagent cost, Disenchanted (mats after the AH cut), **Buy & DE**, Profit, Return. A line above the list puts
+  your best craft-to-disenchant return next to ForeverForge's best buy-to-disenchant return and says which pays
+  more. Shopping lists work the same as in the Sell view.
+- **Make it or buy it?** Sometimes the finished item is cheaper on the AH than making it. The tooltip shows
+  "Make it vs buy it on the AH" side by side, the stripe note and its "How" switch to buying when that's
+  cheaper, and the Disenchant view's **Item on AH** column turns orange ("buy 30c").
+- `/craftprofit de`: your top 5 crafts to disenchant, each against buying in its band, and ForeverForge's best buy.
 - **Skill doesn't matter**: in WoW Forever any Enchanter can disenchant any item, whatever its level.
 - **Blue items under item level 21** are new in Forever and nobody has published what they give yet, so they show
-  "not known yet" and are valued by selling only.
-- `/craftprofit why` counts the crafts that pay more disenchanted. `/craftprofit status` says whether disenchant
-  values are on.
+  "not known yet" and get no disenchant value.
+- `/craftprofit why` lists the best crafts to disenchant per profession. `/craftprofit status` says whether
+  disenchant values are on and whether ForeverForge Auction was found.
+
+#### With ForeverForge Auction (optional)
+
+When ForeverForge Auction is installed, ProfitCraft reads its numbers so crafting and buying to disenchant are
+judged on the same yardstick:
+
+- **Disenchant value**: ForeverForge's own (your disenchant odds once it has learned them, the Arcane Salvager
+  bonus if you ticked it on its Disenchant tab, mats priced after the cut from your scans of the last 2 days).
+  Where it has no value (a mat with no recent price), ProfitCraft's own tables are used.
+- **Buy & DE**: ForeverForge's deals: green gear in your last scan under its band's value less your minimum
+  profit (both set on its Disenchant tab). Return = deal profit ÷ buy price. Matched to a craft by band (item
+  level range, armor and weapons apart). It only buys greens, so blues and purples show "-".
+- Read-only: ProfitCraft only calls ForeverForge's functions and never changes anything of it. If one of them
+  fails, the comparison is left out and the error is recorded (`/craftprofit errors`).
+
+### Getting the reagents: craft or buy?
+
+- **Recipe tooltips** list each reagent the cheapest way, and when there's a choice a gray line says why: "craft
+  them: 20c each vs 50c to buy, saves 90c" or "buy them: crafting costs 60c each". Reagents you already have show
+  "(have 9)", green when it's enough.
+- **Recipe details in the profession window**: hover the product for the full breakdown, or a reagent for every
+  way to get it (craft from what, AH, vendor), cheapest first, how much it saves, and what you have against what
+  the recipe uses. Only your own recipes count as "craft": a Tailor who knows Bolt of Woolen Cloth gets that option.
 
 ### The shopping list
 
@@ -77,10 +112,31 @@ none of this appears anywhere.
 - Anything already in your bags or bank is subtracted.
 - Vendor items aren't added; the tab tells you what to buy from a vendor instead.
 - Named "ProfitCraft" (replaced each time). After creating it, the addon switches to Auctionator's Shopping tab.
+- Without Auctionator the same list is printed in chat as item links (see [Which price addons?](#which-price-addons)).
+
+## Which price addons?
+
+ProfitCraft reads **ForeverForge Auction**'s price book and **Auctionator**'s prices and, per item, uses
+whichever saw it more recently. ForeverForge already takes Auctionator's price when that's newer, so with both
+installed one scan from either one is enough. TradeSkillMaster isn't used.
+
+Blizzard's rules that matter here:
+- **One full scan per 15 minutes per Blizzard account**, shared by every addon and character. Only the addon that
+  starts it gets the results. ForeverForge Auction runs one by itself when you open the AH and it's due
+  (Settings » Auction » "Scan the auction house when you open it"), so there's nothing to click. Pressing
+  Auctionator's scan button too won't get a scan until the 15 minutes are up.
+- **Searches are rate-limited by the server**, shared by all addons. Several addons searching at once slow each
+  other down.
+- **Every purchase, post and cancel needs your own click or key press.** No addon can buy or post by itself.
+
+**Without Auctionator:** sell with ForeverForge Auction's **Posting** tab (SCAN BAGS, then POST NEXT, one per
+click or bound key) and manage listings in **My auctions** (CANCEL NEXT UNDERCUT). ProfitCraft carries its own
+copy of LibAHTab, so the Profit tab stays. Its button becomes **List Reagents in Chat**: the reagents to buy are
+printed as item links; Shift+click one to search for it in ForeverForge's Browse.
 
 ## The math
 
-All prices are Auctionator's **last-scanned lowest price** per item.
+All prices are the **last-scanned lowest price** per item, ForeverForge Auction's or Auctionator's, whichever is newer.
 
 ```
 Sells for      = AH price of the product × number the recipe makes
@@ -105,6 +161,13 @@ The AH **deposit** is ignored: you get it back when the item sells and lose it o
 Mats value     = sum over the item's mats of  chance × average count × AH price   (× number made)
 AH cut         = Mats value × 5%
 Profit         = Mats value − AH cut − Reagent cost
+Return         = Profit ÷ Reagent cost
+```
+
+With ForeverForge Auction, Mats value − AH cut is its after-cut value instead. Buying to disenchant:
+
+```
+Buy & DE return = (band's value after the cut − buy price) ÷ buy price      (ForeverForge's best deal in the band)
 ```
 
 By item level:
@@ -133,8 +196,8 @@ Where this comes from:
 - A makes more per craft, but one 5% undercut (someone listing at 10g 45s) turns it into a loss.
 - B needs 25 sales to match one A sale, but risks 50s instead of 10g and survives undercuts.
 - **Limited gold → rank by return. Limited buyers → rank by profit.**
-- The real limit is usually how many will sell. That's the one thing we can't see: Auctionator's public
-  API gives prices and their age, not sales volume. You bring that knowledge by what you tick in the
+- The real limit is usually how many will sell. That's the one thing we can't see: the auction house
+  shows what's listed, not what sold. You bring that knowledge by what you tick in the
   Profit tab.
 
 ### Which crafts glow
@@ -171,7 +234,7 @@ Game Menu → Options → AddOns → **ProfitCraft** (or `/craftprofit options`)
 |---|---|
 | `/craftprofit` (or `/cprofit`) | Top 5 crafts across your professions, ranked by your setting |
 | `/craftprofit options` | Opens the settings page |
-| `/craftprofit status` | What it has learned: Auctionator found, recipes seen, professions scanned, which windows hooked (including What's Training) |
+| `/craftprofit status` | What it has learned: which price addons were found, recipes seen, professions scanned, which windows hooked (including What's Training) |
 | `/craftprofit why` | Per profession: how many known crafts make items, have prices, make money, clear the return bar, clear both, and the top 3. Says in plain words why nothing glows when nothing does. |
 | `/craftprofit errors` | Errors ProfitCraft has hit (kept across reloads). `/craftprofit errors clear` forgets them. |
 | `/craftprofit reset` | Forget this character's known recipes (then reopen profession windows) |
@@ -192,8 +255,10 @@ Nothing glows, or hovering shows no ProfitCraft section:
 | File | Job |
 |---|---|
 | `ProfitCraft.toc` | Interface 16001 (WoW Forever), load order, saved variables |
-| `Core.lua` | Namespace, events, settings defaults, Auctionator price calls, money/percent formatting |
+| `Libs/` | LibStub (public domain) and LibAHTab (MIT, by plusmouse), so the Profit tab works without Auctionator |
+| `Core.lua` | Namespace, events, settings defaults, prices (newest of ForeverForge Auction and Auctionator), money/percent formatting |
 | `Data.lua` | Reads recipes from the open profession window (`C_TradeSkillUI`), records vendor prices |
+| `ForeverForge.lua` | Optional, read-only bridge to ForeverForge Auction: its prices, disenchant values and buy-to-disenchant deals |
 | `Disenchant.lua` | Disenchanting tables, your Enchanting skill, what an item's mats sell for |
 | `Engine.lua` | Cost/profit/return math, multi-step chains, ranking and glow thresholds |
 | `Display.lua` | The pulsing glow and the shared tooltip breakdown |
@@ -244,8 +309,9 @@ on its side can switch this feature off but not break the rest:
 Auctionator's source asks that it not be used as a reference for other code. ProfitCraft copies none of
 it and only uses what Auctionator publishes for other addons:
 - `Auctionator.API.v1`: `GetAuctionPriceByItemID`, `GetAuctionAgeByItemID`, `ConvertToSearchString`, `CreateShoppingList`.
-- **LibAHTab** (`LibStub("LibAHTab-1-0")`), the tab library Auctionator ships, to add the Profit tab without
-  tainting the AH.
+- **LibAHTab** (`LibStub("LibAHTab-1-0")`), plusmouse's MIT-licensed tab library, to add the Profit tab without
+  tainting the AH. ProfitCraft embeds its own copy (`Libs/LibAHTab`, with its license); LibStub keeps whichever
+  copy is newest.
 
 ## Testing
 
@@ -270,8 +336,8 @@ the frame names and layout match the real client; that needs an in-game check. S
 - Recipe items are matched to recipes by name ("Pattern: X" → "X"), then by product name.
 - Disenchant drop rates are the Classic ones, confirmed by Forever loot counts for greens only. Blues and purples
   haven't been checked against Forever data. Blue items under item level 21 (new in Forever) aren't valued.
-- The Forever-only **Arcane Salvager** (Enchanting 140) "improves disenchanting" by an amount nobody has published,
-  so it isn't counted. If you use it, your real yields are higher than shown.
+- The Forever-only **Arcane Salvager** (Enchanting 140) is only counted through ForeverForge Auction (tick it on
+  its Disenchant tab). Without it, your real yields next to a Salvager are higher than shown.
 - Disenchant mats are valued at the AH price only (3 lesser essences = 1 greater isn't used), and a mat with no
   price leaves the whole disenchant value as "missing prices", same as reagents.
 - Items that can't be disenchanted despite being green gear (rare in Classic) aren't detected.
@@ -284,6 +350,12 @@ the frame names and layout match the real client; that needs an in-game check. S
 
 ## Changelog
 
+- **1.5.0**: Selling and disenchanting are ranked apart again: glows and "Profit per craft" are always about
+  selling. Enchanters get a purple edge stripe on their best crafts to disenchant,
+  a Sell / Disenchant switch on the Profit tab, and `/craftprofit de`. With ForeverForge Auction, disenchant
+  values come from it and each craft is compared with buying gear in the same band to disenchant.
+  Prices also come from ForeverForge Auction's automatic scan (newest of it and Auctionator wins), so
+  Auctionator is optional: without it, the Profit tab stays (embedded LibAHTab) and reagents list in chat.
 - **1.4.0**: Disenchant values for Enchanters: each green/blue/purple gear craft is valued sold and disenchanted,
   and profit (glows, Profit tab, `/craftprofit`) uses whichever pays more. Tooltip lists the mats and a sell-or-
   disenchant verdict; the Profit tab gets a Disenchant column. Nothing changes for characters without Enchanting.
