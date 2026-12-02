@@ -46,7 +46,7 @@ Re-scan the AH now and then; tooltips warn when a price is 2+ days old.
 
 | Where | What you get |
 |---|---|
-| **Profession window** | Gold/silver/bronze on your best known recipes in that profession. Hover any recipe for profit, return %, sale price, AH cut, reagent cost broken down by buy vs. craft, and a "don't sell below" price. Intermediate recipes say when they're a step in your best craft. |
+| **Profession window** | Gold/silver/bronze on your best known recipes in that profession. Hover any recipe for profit, return %, sale price, AH cut, reagent cost broken down by buy vs. craft, and a "don't sell below" price. Intermediate recipes say when they're a step in your best craft. A **Shop cheapest** button beside Create All shops for the selected recipe's reagents the cheapest way (below). |
 | **Profession trainer** | Gold/silver/bronze on what to train first (recipes you can learn now). Tooltip adds training cost and how many crafts it takes to pay that back. |
 | **What's Training → Professions tab** (the side tab What's Training adds to the profession window) | Gold/silver/bronze on the recipes in its **Available now** section: what to go train or buy first, from any source (trainer, vendor, drop, quest). Follows its search and filters. Hover adds the breakdown, the training cost (or the recipe item's AH price) and the payback. Needs What's Training; does nothing without it. |
 | **Recipe items** (patterns, plans, formulas, anywhere: bags, AH, vendors, chat links) | What it teaches, profit per craft, what the recipe item itself sells for, and a verdict: learn it, sell it, already known, not your profession, or needs more skill. |
@@ -104,12 +104,19 @@ judged on the same yardstick:
 - **Recipe details in the profession window**: hover the product for the full breakdown, or a reagent for every
   way to get it (craft from what, AH, vendor), cheapest first, how much it saves, and what you have against what
   the recipe uses. Only your own recipes count as "craft": a Tailor who knows Bolt of Woolen Cloth gets that option.
+- **Shop cheapest** (beside Create All in the profession window): hover it for the breakdown of the selected
+  recipe (Bolts or Linen Cloth, and why) and exactly what it will buy, for as many crafts as the count box says.
+  Intermediates already in your bags are used first (9 Bolts in your bags: no Linen Cloth for those). Click:
+  with the AH open it searches for them in Auctionator's Shopping tab, like Auctionator's own Search button
+  but the cheapest way; with the AH closed it makes the "ProfitCraft" shopping list for later; without
+  Auctionator it lists them in chat. Auctionator's Search button is still there and searches the reagents exactly
+  as the recipe lists them.
 
 ### The shopping list
 
 - Contains the **reagents** for the ticked crafts × "Crafts of each".
 - Reagents you can craft more cheaply than you can buy them are broken down, so you buy Linen Cloth, not Bolts.
-- Anything already in your bags or bank is subtracted.
+- Anything already in your bags or bank is subtracted, intermediates too (Bolts you have aren't re-bought as Linen).
 - Vendor items aren't added; the tab tells you what to buy from a vendor instead.
 - Named "ProfitCraft" (replaced each time). After creating it, the addon switches to Auctionator's Shopping tab.
 - Without Auctionator the same list is printed in chat as item links (see [Which price addons?](#which-price-addons)).
@@ -119,6 +126,10 @@ judged on the same yardstick:
 ProfitCraft reads **ForeverForge Auction**'s price book and **Auctionator**'s prices and, per item, uses
 whichever saw it more recently. ForeverForge already takes Auctionator's price when that's newer, so with both
 installed one scan from either one is enough. TradeSkillMaster isn't used.
+
+**Recommended:** keep both. Let ForeverForge Auction do the scanning (it does it by itself) and keep
+Auctionator for its shopping lists and the profession window's Search button. Auctionator doesn't scan unless
+you press its scan button, so it costs nothing; just don't press it.
 
 Blizzard's rules that matter here:
 - **One full scan per 15 minutes per Blizzard account**, shared by every addon and character. Only the addon that
@@ -262,7 +273,7 @@ Nothing glows, or hovering shows no ProfitCraft section:
 | `Disenchant.lua` | Disenchanting tables, your Enchanting skill, what an item's mats sell for |
 | `Engine.lua` | Cost/profit/return math, multi-step chains, ranking and glow thresholds |
 | `Display.lua` | The pulsing glow and the shared tooltip breakdown |
-| `Professions.lua` | Hooks the profession window's recipe list |
+| `Professions.lua` | Hooks the profession window's recipe list, reagent tooltips and the Shop cheapest button |
 | `Trainer.lua` | Hooks the trainer list, maps trainer services to recipes |
 | `WhatsTraining.lua` | Hooks What's Training's recipe list (its Professions tab) |
 | `RecipeItems.lua` | Recipe-item → recipe lookup, skill requirement parsing, item tooltips |
@@ -356,6 +367,8 @@ the frame names and layout match the real client; that needs an in-game check. S
   values come from it and each craft is compared with buying gear in the same band to disenchant.
   Prices also come from ForeverForge Auction's automatic scan (newest of it and Auctionator wins), so
   Auctionator is optional: without it, the Profit tab stays (embedded LibAHTab) and reagents list in chat.
+  **Shop cheapest** button in the profession window: the cheapest-way reagents (Linen or Bolts), searched in
+  Auctionator or put on the shopping list; intermediates in your bags are used before buying their reagents.
 - **1.4.0**: Disenchant values for Enchanters: each green/blue/purple gear craft is valued sold and disenchanted,
   and profit (glows, Profit tab, `/craftprofit`) uses whichever pays more. Tooltip lists the mats and a sell-or-
   disenchant verdict; the Profit tab gets a Disenchant column. Nothing changes for characters without Enchanting.

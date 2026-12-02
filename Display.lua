@@ -224,6 +224,42 @@ local function AddPlan(tt, parts, multiplier, depth)
     end
 end
 
+-- The profession window's Shop button: each reagent the cheapest way (craft the Bolts from Linen Cloth, or
+-- buy the Bolts), then exactly what gets shopped for, less what you have.
+function Display.AddShoppingLines(tt, rid, crafts)
+    tt:AddLine("|cffffd100ProfitCraft|r   shop the cheapest way" .. (crafts > 1 and (" for " .. crafts .. " crafts") or ""))
+    local res = ns.HasPrices() and ns.Engine:Evaluate(rid)
+    if not res then
+        tt:AddLine(ns.HasPrices() and "Can't price this recipe." or "No price addon loaded, so there are no prices.",
+            GRAY[1], GRAY[2], GRAY[3], true)
+        return
+    end
+    AddPlan(tt, res.plan.parts, crafts, 1)
+    local buy, vendor = ns.AuctionHouse.Needs({ res.plan }, crafts)
+    local function Names(list)
+        local t = {}
+        for _, it in ipairs(list) do t[#t + 1] = it.need .. "x " .. ns.ItemName(it.item) end
+        return table.concat(t, ", ")
+    end
+    tt:AddLine(" ")
+    if #buy == 0 then
+        tt:AddLine("Nothing to buy on the AH: you have it all.", 0.4, 1, 0.4, true)
+    else
+        tt:AddLine("Buy on the AH: " .. Names(buy), 1, 1, 1, true)
+    end
+    if #vendor > 0 then tt:AddLine("From a vendor: " .. Names(vendor), 1, 1, 0.6, true) end
+    local hint
+    if not ns.AuctionHouse.CanMakeLists() then
+        hint = "Click: list them in chat, then Shift+click one to search for it."
+    elseif AuctionHouseFrame and AuctionHouseFrame:IsShown() then
+        hint = "Click: search for them now in Auctionator's Shopping tab."
+    else
+        hint = "Click: make the \"ProfitCraft\" shopping list for the AH."
+    end
+    tt:AddLine(hint, 0.4, 0.8, 1, true)
+    tt:AddLine("How many: the count box next to Create All.", GRAY[1], GRAY[2], GRAY[3], true)
+end
+
 -- ProfitCraft section for a reagent (hovered in the profession window): every way to get it, cheapest first.
 -- `need` = how many the selected recipe uses (optional).
 function Display.AddReagentLines(tt, itemID, need)

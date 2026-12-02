@@ -57,7 +57,7 @@ function Region:CreateAnimationGroup()
     return ag
 end
 local function NewRegion(kind) local r = setmetatable({ scripts = {}, shown = true }, Region); if kind == "CheckButton" then r.isCheck = true; r.checked = false end; return r end
-function CreateFrame(kind) return NewRegion(kind) end
+function CreateFrame(kind, name) local r = NewRegion(kind); if type(name) == "string" then _G[name] = r end; return r end
 local function Fire(event, ...) for _, f in ipairs(eventFrames[event] or {}) do f.scripts.OnEvent(f, event, ...) end; flush() end
 
 -- items & prices (copper)
@@ -376,6 +376,47 @@ check(has(HoverDetails(2569), "Profit per craft  ||  1s 20c"), "product tooltip:
 check(not has(HoverDetails(2589), "ProfitCraft"), "items not in the selected recipe: nothing added")
 GameTooltip:SetOwner(NewRegion())
 check(not has(HoverItem(2996), "ProfitCraft"), "outside the profession window: nothing added")
+
+-- "Shop cheapest" beside Create All: the breakdown on hover, the cheapest list on click
+local page = ProfessionsFrame.CraftingPage
+page.CreateAllButton = NewRegion()
+ns.Professions.UpdateShopButton()
+local shop = ProfitCraftShopButton
+check(shop and shop.shown and shop.text == "Shop cheapest", "shop button: shown for the selected recipe")
+local function ShopTip()
+    shop.scripts.OnEnter(shop)
+    local t = {}; for _, l in ipairs(GameTooltip.lines) do t[#t + 1] = strip(l) end
+    return t
+end
+local shopTip = ShopTip()
+print("\n--- shop cheapest: linen robe ---"); for _, l in ipairs(shopTip) do print(l) end
+check(has(shopTip, "shop the cheapest way") and has(shopTip, "3x Bolt of Linen Cloth  ||  craft 60c")
+    and has(shopTip, "craft them: 20c each vs 50c to buy, saves 90c"), "shop tooltip: bolts or linen, and why")
+check(has(shopTip, "Buy on the AH: 1x Linen Cloth") and has(shopTip, "From a vendor: 1x Coarse Thread"),
+    "shop tooltip: exactly what gets bought (6 linen - 5 in bags)")
+check(has(shopTip, "Click: search for them now in Auctionator"), "shop tooltip: says what a click does")
+page.CreateMultipleInputBox = { GetValue = function() return 3 end }
+shopTip = ShopTip()
+check(has(shopTip, "for 3 crafts") and has(shopTip, "Buy on the AH: 13x Linen Cloth"), "shop: the count box sets how many")
+local searched
+Auctionator.API.v1.MultiSearchAdvanced = function(caller, terms) searched = { caller = caller, terms = terms } end
+capture(); shop.scripts.OnClick(shop); flush(); print = realPrint
+check(searched and searched.caller == "ProfitCraft" and #searched.terms == 1 and searched.terms[1].searchString == "Linen Cloth"
+    and searched.terms[1].isExact and searched.terms[1].quantity == 13, "shop click, AH open: Auctionator searches the cheapest way")
+check(has(printed, "Searching 1 reagent(s)") and has(printed, "Buy from a vendor: 3x Coarse Thread"), "shop click: says so in chat")
+BAGS[2996] = 9
+check(has(ShopTip(), "Nothing to buy on the AH: you have it all."), "shop: bolts in your bags are used before buying linen")
+BAGS[2996] = nil
+AuctionHouseFrame:Hide(); created, searched = nil, nil
+capture(); shop.scripts.OnClick(shop); flush(); print = realPrint
+check(not searched and created and created.name == "ProfitCraft", "shop click, AH closed: makes the shopping list instead")
+check(has(printed, "It's in Auctionator's Shopping tab at the AH."), "shop click, AH closed: says where to find it")
+AuctionHouseFrame:Show(); created = nil
+Auctionator.API.v1.MultiSearchAdvanced = nil
+page.CreateMultipleInputBox = nil
+ProfessionsFrame.CraftingPage.SchematicForm = { GetRecipeInfo = function() return { recipeID = 999999 } end }
+ns.Professions.UpdateShopButton()
+check(not shop.shown, "shop button: hidden when there's nothing ProfitCraft knows to shop for")
 
 ---------------------------------------------------------------------------
 -- Auction house: Profit tab

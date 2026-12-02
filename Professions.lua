@@ -69,16 +69,25 @@ local function InsideProfessions(frame)
     return false
 end
 
-local function SelectedRecipeID()
+local function SchematicForm()
     local page = ProfessionsFrame and ProfessionsFrame.CraftingPage
-    local form = page and page.SchematicForm
+    return page and page.SchematicForm
+end
+
+local function SelectedRecipeInfo()
+    local form = SchematicForm()
     if not form then return nil end
     if form.GetRecipeInfo then
         local ok, info = pcall(form.GetRecipeInfo, form)
-        if ok and type(info) == "table" and info.recipeID then return info.recipeID end
+        if ok and type(info) == "table" and info.recipeID then return info end
     end
     local info = form.currentRecipeInfo
-    return type(info) == "table" and info.recipeID or nil
+    return type(info) == "table" and info.recipeID and info or nil
+end
+
+local function SelectedRecipeID()
+    local info = SelectedRecipeInfo()
+    return info and info.recipeID
 end
 
 -- Called for every item tooltip (RecipeItems.lua's hook). Returns true when it added a section.
@@ -109,6 +118,81 @@ function Professions.ItemTooltip(tt, itemID)
     return false
 end
 
+---------------------------------------------------------------------------
+-- "Shop cheapest" button beside Create All: shops for the selected recipe's reagents the cheapest way
+-- (Linen Cloth instead of Bolts when you craft the Bolts for less), less what you have, for as many as
+-- the count box says. Hover it for the breakdown. Auctionator's own Search button still searches the
+-- reagents as the recipe lists them.
+---------------------------------------------------------------------------
+local shopButton, formHooked
+
+local function CraftCount()
+    local page = ProfessionsFrame and ProfessionsFrame.CraftingPage
+    local box = page and page.CreateMultipleInputBox
+    if box and box.GetValue then
+        local ok, n = pcall(box.GetValue, box)
+        n = ok and tonumber(n)
+        if n and n >= 1 then return math.floor(n) end
+    end
+    return 1
+end
+
+-- The selected recipe, when ProfitCraft can shop for it, or nil.
+local function ShopRecipe()
+    if not ns.IsReady() or ns.Data.IsForeign() then return nil end
+    local info = SelectedRecipeInfo()
+    if not info or not EnsureRecipe(info) then return nil end
+    local r = ns.db.recipes[info.recipeID]
+    return r and r.reagents and #r.reagents > 0 and info.recipeID or nil
+end
+
+local function OnShopClick(attempt)
+    local rid = ShopRecipe()
+    local res = rid and ns.Engine:Evaluate(rid)
+    if not res then
+        ns.Print("Nothing to shop for: ProfitCraft can't price this recipe yet.")
+        return
+    end
+    local message, retry = ns.AuctionHouse.Shop({ res.plan }, CraftCount(), attempt, true)
+    if retry then
+        C_Timer.After(0.5, function() ns.Safe("shop button", OnShopClick, (attempt or 1) + 1) end)
+        return
+    end
+    ns.Print(message)
+end
+
+local function OnShopEnter(self)
+    local rid = ShopRecipe()
+    if not rid then return end
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    ns.Display.AddShoppingLines(GameTooltip, rid, CraftCount())
+    GameTooltip:Show()
+end
+
+function Professions.UpdateShopButton()
+    local page = ProfessionsFrame and ProfessionsFrame.CraftingPage
+    local form = page and page.SchematicForm
+    if not form then return end
+    if not shopButton then
+        shopButton = CreateFrame("Button", "ProfitCraftShopButton", page, "UIPanelButtonTemplate")
+        shopButton:SetSize(110, 22)
+        shopButton:SetText("Shop cheapest")
+        if page.CreateAllButton then
+            shopButton:SetPoint("RIGHT", page.CreateAllButton, "LEFT", -6, 0)
+        else
+            shopButton:SetPoint("BOTTOMRIGHT", form, "BOTTOMRIGHT", -8, 8)
+        end
+        shopButton:SetScript("OnClick", function() ns.Safe("shop button", OnShopClick, 1) end)
+        shopButton:SetScript("OnEnter", function(self) ns.Safe("shop button", OnShopEnter, self) end)
+        shopButton:SetScript("OnLeave", function(self) if GameTooltip:IsOwned(self) then GameTooltip:Hide() end end)
+    end
+    if not formHooked and type(form.Init) == "function" then
+        formHooked = true
+        hooksecurefunc(form, "Init", function() ns.Safe("shop button", Professions.UpdateShopButton) end)
+    end
+    shopButton:SetShown(ShopRecipe() ~= nil)
+end
+
 local function OnLeave(row)
     if GameTooltip:IsOwned(row) then GameTooltip:Hide() end
 end
@@ -125,6 +209,7 @@ function Professions.Paint()
     if not box or not box:IsVisible() or not ns.IsReady() then return end
     -- Hover first: tooltips keep working even if the ranking below fails.
     box:ForEachFrame(HookRow)
+    ns.Safe("shop button", Professions.UpdateShopButton)
     local ok, ranking = ns.Safe("profession glows", CurrentRanking)
     if not ok then ranking = nil end
     local rows, glowing, badges = 0, 0, 0

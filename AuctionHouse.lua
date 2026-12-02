@@ -40,18 +40,42 @@ local function TabLib() return LibStub and LibStub("LibAHTab-1-0", true) end
 ---------------------------------------------------------------------------
 -- Shopping list
 ---------------------------------------------------------------------------
--- Walks a plan down to what you actually buy: crafted steps become their own reagents.
-local function Collect(plan, crafts, buy, vendor)
+-- Walks a plan down to what you actually buy: crafted steps become their own reagents, after using any
+-- of that intermediate you already have (9 Bolts in your bags: no Linen Cloth bought for those).
+-- `left` = how many of each intermediate your bags and bank still have.
+local function Collect(plan, crafts, buy, vendor, left)
     for _, part in ipairs(plan.parts) do
         local qty = part.qty * crafts
         if part.source == "craft" and part.plan then
-            Collect(part.plan, math.ceil(qty / part.plan.yield - 1e-6), buy, vendor)
+            if left[part.item] == nil then left[part.item] = ns.ItemCount(part.item) end
+            local use = math.min(left[part.item], qty)
+            left[part.item] = left[part.item] - use
+            qty = qty - use
+            if qty > 1e-6 then Collect(part.plan, math.ceil(qty / part.plan.yield - 1e-6), buy, vendor, left) end
         elseif part.source == "vendor" then
             vendor[part.item] = (vendor[part.item] or 0) + qty
         else
             buy[part.item] = (buy[part.item] or 0) + qty
         end
     end
+end
+
+-- What to buy for `crafts` of each plan, the cheapest way, less what's in your bags and bank:
+-- buy (AH) and vendor lists of { item, need }, sorted by name, and how many AH reagents you already have.
+function AH.Needs(plans, crafts)
+    local buy, vendor, left = {}, {}, {}
+    for _, plan in ipairs(plans) do Collect(plan, crafts, buy, vendor, left) end
+    local function List(t)
+        local out, owned = {}, 0
+        for itemID, qty in pairs(t) do
+            local need = math.ceil(qty - 1e-6) - ns.ItemCount(itemID)
+            if need > 0 then out[#out + 1] = { item = itemID, need = need } else owned = owned + 1 end
+        end
+        table.sort(out, function(a, b) return ns.ItemName(a.item) < ns.ItemName(b.item) end)
+        return out, owned
+    end
+    local buyList, owned = List(buy)
+    return buyList, (List(vendor)), owned
 end
 
 local function OpenShoppingTab()
@@ -80,46 +104,44 @@ function AH.CanMakeLists()
     return api and api.CreateShoppingList and api.ConvertToSearchString and true or false
 end
 
--- Returns a status message, or nil + true when item names are still loading (call again shortly).
--- With Auctionator: a shopping list there. Without it: the reagents listed in chat as item links, which
--- Shift+click searches for (ForeverForge Auction's Browse, or Blizzard's own search box).
-function AH.CreateShoppingList(recipeResults, crafts, attempt)
+local function AHOpen() return AuctionHouseFrame and AuctionHouseFrame:IsShown() and true or false end
+
+-- Shops for `crafts` of each plan the cheapest way. Returns a status message, or nil + true when item
+-- names are still loading (call again shortly).
+--   searchNow + AH open + Auctionator: searches them at once in Auctionator's Shopping tab
+--   Auctionator: a "ProfitCraft" shopping list, ready for the AH
+--   no Auctionator: the reagents listed in chat as item links, which Shift+click searches for
+--   (ForeverForge Auction's Browse, or Blizzard's own search box)
+function AH.Shop(plans, crafts, attempt, searchNow)
     attempt = attempt or 1
-    if #recipeResults == 0 then return "Tick at least one craft first." end
     local api = AH.CanMakeLists() and AuctionatorAPI() or nil
+    local buy, vendor, owned = AH.Needs(plans, crafts)
 
-    local buy, vendor = {}, {}
-    for _, res in ipairs(recipeResults) do Collect(res.plan, crafts, buy, vendor) end
-
-    local items, owned, loading = {}, 0, false
+    local items, loading = {}, false
     local nameOf = C_Item and C_Item.GetItemNameByID or GetItemInfo
-    for itemID, qty in pairs(buy) do
-        local need = math.ceil(qty - 1e-6) - ns.ItemCount(itemID)
-        if need <= 0 then
-            owned = owned + 1
-        else
-            local name = nameOf(itemID)
-            local link = not api and ItemLink(itemID) or nil
-            if not name or (not api and not link) then
-                loading = true
-                if C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(itemID) end
-            end
-            items[#items + 1] = { name = name or ns.ItemName(itemID), need = need, link = link or ns.ItemName(itemID) }
+    for _, it in ipairs(buy) do
+        local name = nameOf(it.item)
+        local link = not api and ItemLink(it.item) or nil
+        if not name or (not api and not link) then
+            loading = true
+            if C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(it.item) end
         end
+        items[#items + 1] = { name = name or ns.ItemName(it.item), need = it.need, link = link or ns.ItemName(it.item) }
     end
     if loading and attempt < 4 then return nil, true end
-    table.sort(items, function(a, b) return a.name < b.name end)
 
     local vendorText = {}
-    for itemID, qty in pairs(vendor) do
-        local need = math.ceil(qty - 1e-6) - ns.ItemCount(itemID)
-        if need > 0 then vendorText[#vendorText + 1] = need .. "x " .. ns.ItemName(itemID) end
-    end
-    table.sort(vendorText)
+    for _, v in ipairs(vendor) do vendorText[#vendorText + 1] = v.need .. "x " .. ns.ItemName(v.item) end
 
     local message
     if #items == 0 then
         message = "You already have every auction house reagent in your bags or bank."
+    elseif api and searchNow and AHOpen() and api.MultiSearchAdvanced then
+        local terms = {}
+        for _, it in ipairs(items) do terms[#terms + 1] = { searchString = it.name, isExact = true, quantity = it.need } end
+        local ok, err = pcall(api.MultiSearchAdvanced, ADDON, terms)
+        if not ok then return "Couldn't start the search: " .. tostring(err) end
+        message = ("Searching %d reagent(s) in Auctionator's Shopping tab."):format(#items)
     elseif api then
         local strings = {}
         for _, it in ipairs(items) do
@@ -129,16 +151,27 @@ function AH.CreateShoppingList(recipeResults, crafts, attempt)
         local ok, err = pcall(api.CreateShoppingList, ADDON, LIST_NAME, strings)
         if not ok then return "Couldn't create the shopping list: " .. tostring(err) end
         message = ("Shopping list \"%s\" created with %d item(s)."):format(LIST_NAME, #strings)
-        if owned > 0 then message = message .. (" Skipped %d you already have."):format(owned) end
-        if not OpenShoppingTab() then message = message .. " Find it in Auctionator's Shopping tab." end
+        if not AHOpen() then
+            message = message .. " It's in Auctionator's Shopping tab at the AH."
+        elseif not OpenShoppingTab() then
+            message = message .. " Find it in Auctionator's Shopping tab."
+        end
     else
-        ns.Print(("Reagents to buy (Shift+click one to search for it):"))
+        ns.Print("Reagents to buy (Shift+click one to search for it):")
         for _, it in ipairs(items) do ns.Print(("   %dx %s"):format(it.need, it.link)) end
         message = ("Listed %d reagent(s) in chat. Shift+click one there to search for it."):format(#items)
-        if owned > 0 then message = message .. (" Skipped %d you already have."):format(owned) end
     end
+    if #items > 0 and owned > 0 then message = message .. (" Skipped %d you already have."):format(owned) end
     if #vendorText > 0 then message = message .. "\nBuy from a vendor: " .. table.concat(vendorText, ", ") end
     return message
+end
+
+-- The Profit tab's button: a shopping list for the ticked crafts.
+function AH.CreateShoppingList(recipeResults, crafts, attempt)
+    if #recipeResults == 0 then return "Tick at least one craft first." end
+    local plans = {}
+    for i, res in ipairs(recipeResults) do plans[i] = res.plan end
+    return AH.Shop(plans, crafts, attempt, false)
 end
 
 ---------------------------------------------------------------------------
