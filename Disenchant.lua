@@ -2,7 +2,7 @@
 --
 -- Which items can be disenchanted: the game's own ItemDisenchantLoot table for WoW Forever (live build
 -- 1.60.1.70959, read from wago.tools): armor and weapons, green or blue from item level 5, purple from 40,
--- up to 99. Its skill column is 0 on every row: in Forever any Enchanter can disenchant anything.
+-- up to 99, except wands (Enchanters' wands can't be), shirts, tabards and a few flagged items. Its skill column is 0 on every row: in Forever any Enchanter can disenchant anything.
 -- What they give (server-side, not in the client): the Classic tables, which Wowhead's WoW Forever loot
 -- counts match for greens. Blue items under item level 21 are new in Forever and nobody has published
 -- what they give yet, so they're shown as unknown and not valued.
@@ -70,6 +70,30 @@ local EPIC = {
 
 local UNCOMMON_Q, RARE_Q, EPIC_Q = 2, 3, 4
 local WEAPON, ARMOR = 2, 4 -- item class IDs
+local WAND = 19             -- weapon subclass
+
+-- Armor and weapons the game won't disenchant even though their quality and level qualify (the item carries
+-- a "no disenchant" flag the client doesn't expose). The list is TradeSkillMaster's (LibTSMData,
+-- NonDisenchantable), the entries that exist in Classic.
+Disenchant.NEVER = {}
+for _, id in ipairs({ 38, 45, 49, 53, 127, 148, 154, 2105, 2575, 2576, 2577, 2579, 2587, 3426, 3427, 3428, 4330, 4332,
+    4333, 4334, 4335, 4336, 4344, 5107, 6096, 6097, 6117, 6120, 6125, 6134, 6136, 6384, 6385, 6795, 6796, 6833, 10034,
+    10052, 10054, 10055, 10056,
+    11287, 11288, 11289, 11290, -- Lesser/Greater Magic Wand, Lesser/Greater Mystic Wand (made by Enchanters)
+    13347, 16059, 16060, 17723, 18231, 20406, 20407, 20408, 20897, 20901, 21766, 23345, 23473, 23476, 24143 }) do
+    Disenchant.NEVER[id] = true
+end
+local NEVER_SLOT = { INVTYPE_BODY = true, INVTYPE_TABARD = true } -- shirts and tabards never disenchant
+
+-- True when `itemID` can never be disenchanted. Wands too: the only wands anyone can craft are the
+-- Enchanters' own, and those can't be (wands from drops can, but ProfitCraft only looks at crafts).
+function Disenchant.Blocked(itemID)
+    if not itemID then return false end
+    if Disenchant.NEVER[itemID] then return true end
+    local _, _, _, equipLoc, _, classID, subclassID = ns.ItemInstant(itemID)
+    if equipLoc and NEVER_SLOT[equipLoc] then return true end
+    return classID == WEAPON and subclassID == WAND
+end
 
 local function Band(tbl, itemLevel)
     for _, row in ipairs(tbl) do
@@ -129,6 +153,7 @@ function Disenchant.Evaluate(itemID)
     if not itemID then return nil end
     local _, _, _, _, _, classID = ns.ItemInstant(itemID)
     if classID ~= ARMOR and classID ~= WEAPON then return nil end
+    if Disenchant.Blocked(itemID) then return nil end
     local quality, itemLevel = ItemInfo(itemID)
     if not quality or not MIN_LEVEL[quality] then return nil end
     if itemLevel < MIN_LEVEL[quality] or itemLevel > MAX_LEVEL then return nil end

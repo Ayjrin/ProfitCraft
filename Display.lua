@@ -12,7 +12,7 @@ Display.RANKS = {
 Display.MAX_RANK = #Display.RANKS
 
 ---------------------------------------------------------------------------
--- Glow: the game's own row highlight, tinted gold/silver and gently pulsing
+-- Glow: the game's own row highlight, tinted gold/silver/bronze (or purple) and gently pulsing
 ---------------------------------------------------------------------------
 local FALLBACK_TEXTURE = "Interface\\QuestFrame\\UI-QuestLogTitleHighlight"
 local glows = setmetatable({}, { __mode = "k" })
@@ -41,9 +41,16 @@ local function CreateGlow(row, atlas)
     return glow
 end
 
-function Display.SetGlow(row, rank, atlas)
+-- Purple: the one best craft to disenchant (Enchanters), when it isn't already gold/silver/bronze.
+-- If it is, the medal stays and its hover says it's also the best to disenchant.
+Display.DE_GLOW = { r = 0.72, g = 0.28, b = 1.00, from = 0.35, to = 0.90, hex = "ffb847ff", label = "Best to disenchant" }
+Display.DE_LABELS = { "Best to disenchant", "2nd best to disenchant", "3rd best to disenchant" }
+
+-- rank: 1/2/3 for gold/silver/bronze (selling). deBest: true on the best craft to disenchant.
+function Display.SetGlow(row, rank, atlas, deBest)
     local glow = glows[row]
-    local style = rank and Display.RANKS[rank]
+    local key = rank and Display.RANKS[rank] and rank or (deBest and "de") or nil
+    local style = key == "de" and Display.DE_GLOW or (key and Display.RANKS[key])
     if not style then
         if glow then glow.pulse:Stop(); glow:Hide() end
         return
@@ -52,69 +59,28 @@ function Display.SetGlow(row, rank, atlas)
         glow = CreateGlow(row, atlas)
         glows[row] = glow
     end
-    if glow.rank ~= rank then
+    if glow.rank ~= key then
         glow.pulse:Stop()
         glow.tex:SetVertexColor(style.r, style.g, style.b)
         glow.fade:SetFromAlpha(style.from)
         glow.fade:SetToAlpha(style.to)
-        glow.rank = rank
+        glow.rank = key
     end
     glow:Show()
     if not glow.pulse:IsPlaying() then glow.pulse:Play() end
 end
 
--- Current glow rank on a row (nil when not glowing).
+-- Current gold/silver/bronze rank on a row (nil when it isn't glowing for selling).
 function Display.GlowRank(row)
     local glow = glows[row]
-    return glow and glow:IsShown() and glow.rank or nil
+    local rank = glow and glow:IsShown() and glow.rank
+    return type(rank) == "number" and rank or nil
 end
 
----------------------------------------------------------------------------
--- Disenchant stripe (Enchanters): a bright purple bar down the left edge of the rows of your three best
--- crafts to disenchant, widest for the best. Separate from the glow, which stays about selling.
----------------------------------------------------------------------------
-Display.DE_STRIPES = {
-    { width = 5, alpha = 1.00 }, -- best
-    { width = 4, alpha = 0.90 },
-    { width = 3, alpha = 0.80 },
-}
-Display.DE_LABELS = { "Best to disenchant", "2nd best to disenchant", "3rd best to disenchant" }
-local stripes = setmetatable({}, { __mode = "k" })
-
-local function CreateStripe(row)
-    local stripe = CreateFrame("Frame", nil, row) -- takes no mouse, so the row's own hover still works
-    stripe:SetPoint("TOPLEFT", row, "TOPLEFT", 1, -2)
-    stripe:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 1, 2)
-    stripe:SetFrameLevel(row:GetFrameLevel() + 2)
-    stripe.tex = stripe:CreateTexture(nil, "OVERLAY")
-    stripe.tex:SetAllPoints(stripe)
-    stripe.tex:SetColorTexture(0.72, 0.28, 1, 1) -- bright purple
-    stripe.tex:SetBlendMode("ADD")
-    stripe:Hide()
-    return stripe
-end
-
-function Display.SetDEBadge(row, rank)
-    local stripe = stripes[row]
-    local style = rank and Display.DE_STRIPES[rank]
-    if not style then
-        if stripe then stripe.rank = nil; stripe:Hide() end
-        return
-    end
-    if not stripe then
-        stripe = CreateStripe(row)
-        stripes[row] = stripe
-    end
-    stripe:SetWidth(style.width)
-    stripe.tex:SetAlpha(style.alpha)
-    stripe.rank = rank
-    stripe:Show()
-end
-
--- Current disenchant stripe on a row (nil when none).
-function Display.DEBadgeRank(row)
-    local stripe = stripes[row]
-    return stripe and stripe:IsShown() and stripe.rank or nil
+-- True when a row glows purple (best craft to disenchant).
+function Display.DEGlow(row)
+    local glow = glows[row]
+    return glow and glow:IsShown() and glow.rank == "de" or false
 end
 
 ---------------------------------------------------------------------------
@@ -302,20 +268,22 @@ function Display.AddReagentLines(tt, itemID, need)
     end
 end
 
--- Two short lines for a craft with a purple stripe: what it costs and makes disenchanted, then how.
-function Display.AddDisenchantNote(tt, res, rank)
+-- Two short lines for a craft ranked to disenchant: what it costs and makes disenchanted, then how.
+-- also: it's gold/silver/bronze for selling too, so say it's also your best one to disenchant.
+function Display.AddDisenchantNote(tt, res, rank, also)
     local de = res.de
     if not (de and de.profit) then return end
+    local label = (also and rank == 1) and "Also the best thing you can make to disenchant" or Display.DE_LABELS[rank]
     local steps = {}
     if de.buyCheaper then
         -- the same item is cheaper on the AH than making it: say so, with the numbers for buying it
-        tt:AddLine(("%s: buy it on the AH for %s (making it costs %s), profit %s (%s)"):format(Display.DE_LABELS[rank],
+        tt:AddLine(("%s: buy it on the AH for %s (making it costs %s), profit %s (%s)"):format(label,
             ns.Money(de.ahEach), ns.Money(de.makeEach), ns.Money(de.ahProfit), ns.Percent(de.ahRoi)),
             PURPLE[1], PURPLE[2], PURPLE[3], true)
         steps[1] = "buy " .. ns.ItemName(res.out) .. " on the AH"
     else
         local ah = de.ahEach and (" (AH " .. ns.Money(de.ahEach) .. ")") or ""
-        tt:AddLine(("%s: make it for %s%s, profit %s (%s)"):format(Display.DE_LABELS[rank], ns.Money(res.plan.cost), ah,
+        tt:AddLine(("%s: make it for %s%s, profit %s (%s)"):format(label, ns.Money(res.plan.cost), ah,
             ns.Money(de.profit), ns.Percent(de.roi)), PURPLE[1], PURPLE[2], PURPLE[3], true)
         local made = {}
         for _, p in ipairs(res.plan.parts) do
@@ -339,7 +307,7 @@ function Display.AddRecipeLines(tt, rid, opts)
     if opts.header ~= false then
         tt:AddLine(" ")
         local title = "|cffffd100ProfitCraft|r"
-        local style = opts.rank and Display.RANKS[opts.rank]
+        local style = opts.rank and Display.RANKS[opts.rank] or (opts.deRank == 1 and Display.DE_GLOW)
         if style then title = title .. "   |c" .. style.hex .. style.label .. "|r" end
         tt:AddLine(title)
     end
@@ -358,8 +326,10 @@ function Display.AddRecipeLines(tt, rid, opts)
 
     if opts.notLearned then tt:AddLine("You haven't learned this yet.", GRAY[1], GRAY[2], GRAY[3]) end
 
-    -- Purple stripe: a short note on top saying why, and how
-    if opts.deRank and Display.DE_LABELS[opts.deRank] then Display.AddDisenchantNote(tt, res, opts.deRank) end
+    -- Ranked to disenchant (purple glow, or a medal that's also the best to disenchant): why, and how
+    if opts.deRank and Display.DE_LABELS[opts.deRank] then
+        Display.AddDisenchantNote(tt, res, opts.deRank, opts.rank ~= nil)
+    end
 
     -- Profit and return from selling the item
     local de = res.de

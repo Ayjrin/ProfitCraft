@@ -488,6 +488,9 @@ local GEAR = {
     [7005] = { class = 4, q = 3, ilvl = 12 }, -- Low Blue Vest: Forever's new blue bracket, mats unknown
     [7006] = { class = 2, q = 4, ilvl = 30 }, -- Low Epic Sword: epics start at item level 40
     [7007] = { class = 4, q = 2, ilvl = 3 },  -- Tiny Green Cap: greens start at item level 5
+    [11288] = { class = 2, q = 2, ilvl = 25, sub = 19 }, -- Greater Magic Wand: made by Enchanters, can't be disenchanted
+    [7009] = { class = 2, q = 2, ilvl = 25, sub = 19 },  -- some new Forever wand: no crafted wand can be
+    [7010] = { class = 4, q = 2, ilvl = 20, slot = "INVTYPE_BODY" }, -- Green Shirt: shirts never disenchant
 }
 ITEMS[7001], ITEMS[7002], ITEMS[7003], ITEMS[7004] = "Green Gloves", "Green Staff", "Blue Cloak", "Slow Boots"
 ITEMS[7005], ITEMS[7006], ITEMS[7007] = "Low Blue Vest", "Low Epic Sword", "Tiny Green Cap"
@@ -497,7 +500,7 @@ AHP[7001], AHP[7002] = 150, 1000 -- gloves sell for 1s 50c, the staff for 10s; t
 local instant = C_Item.GetItemInfoInstant
 C_Item.GetItemInfoInstant = function(id)
     local g = GEAR[id]
-    if g then return id, "Gear", "Cloth", "", 0, g.class, 1 end
+    if g then return id, "Gear", "Cloth", g.slot or "", 0, g.class, g.sub or 1 end
     return instant(id)
 end
 C_Item.GetItemInfo = function(id)
@@ -518,6 +521,9 @@ end
 
 check(ns.Disenchant.Evaluate(7006) == nil and ns.Disenchant.Evaluate(7007) == nil,
     "outside Forever's brackets (epic under 40, green under 5): can't be disenchanted")
+check(ns.Disenchant.Evaluate(11288) == nil and ns.Disenchant.Blocked(11288), "Enchanters' wands can't be disenchanted")
+check(ns.Disenchant.Evaluate(7009) == nil, "no crafted wand counts as disenchantable")
+check(ns.Disenchant.Evaluate(7010) == nil, "shirts can't be disenchanted")
 check(ns.Disenchant.Evaluate(7005).unknown and ns.Disenchant.Evaluate(7005).each == nil, "blue under item level 21: mats unknown")
 
 -- profession rows for the gear crafts, so the disenchant badge can be checked
@@ -535,7 +541,7 @@ check(gloves.de == nil and math.abs(gloves.profit - 102.5) < 1e-9, "no Enchantin
 check(not has(Tip(300), "Disenchant"), "no Enchanting: tooltip has no disenchant lines")
 Rerank()
 local sellGlows = GlowsNow()
-check(ns.Display.DEBadgeRank(profRows[GLOVES_ROW]) == nil, "no Enchanting: no disenchant stripes")
+check(not ns.Display.DEGlow(profRows[GLOVES_ROW]), "no Enchanting: no purple glow")
 libtab:SetSelected("ProfitCraft")
 check(not panel.bar.shown and not panel.headers.de.shown, "no Enchanting: Profit tab has no Sell/Disenchant switch")
 libtab:SetSelected("AuctionatorShopping")
@@ -597,16 +603,30 @@ check(ns.Engine:Evaluate(303).de ~= nil, "item info arrived: disenchant value ap
 -- Return mode: cloak 2275%, staff 1129%, gloves 630%; boots make under the 1s minimum.
 Rerank()
 check(GlowsNow() == sellGlows, "learning Enchanting doesn't change a single selling glow")
-check(ns.Display.DEBadgeRank(profRows[CLOAK_ROW]) == 1 and ns.Display.DEBadgeRank(profRows[STAFF_ROW]) == 2
-    and ns.Display.DEBadgeRank(profRows[GLOVES_ROW]) == 3, "disenchant stripes: cloak brightest, then staff, then gloves")
-check(ns.Display.DEBadgeRank(profRows[ROBE]) == nil, "no disenchant stripe on things that can't be disenchanted")
+check(ns.Display.DEGlow(profRows[CLOAK_ROW]) and ns.Display.GlowRank(profRows[CLOAK_ROW]) == nil,
+    "purple glow on the one best craft to disenchant (cloak)")
+check(not ns.Display.DEGlow(profRows[STAFF_ROW]) and not ns.Display.DEGlow(profRows[GLOVES_ROW]),
+    "only the best one glows purple (not the 2nd and 3rd)")
+check(not ns.Display.DEGlow(profRows[ROBE]), "no purple on things that can't be disenchanted")
 GameTooltip:SetOwner(nil); profRows[CLOAK_ROW].scripts.OnEnter(profRows[CLOAK_ROW])
 local cloakRowTip = {}; for _, l in ipairs(GameTooltip.lines) do cloakRowTip[#cloakRowTip + 1] = strip(l) end
-check(has(cloakRowTip, "Best to disenchant"), "profession tooltip names the disenchant rank")
-print("\n--- tooltip: purple stripe note ---"); for _, l in ipairs(cloakRowTip) do print(l) end
+check(has(cloakRowTip, "ProfitCraft   Best to disenchant"), "purple row's tooltip title says best to disenchant")
+GameTooltip:SetOwner(nil); profRows[STAFF_ROW].scripts.OnEnter(profRows[STAFF_ROW])
+check(not has(GameTooltip.lines, "to disenchant:"), "2nd best to disenchant: nothing said in the profession window")
+GameTooltip:SetOwner(nil); profRows[CLOAK_ROW].scripts.OnEnter(profRows[CLOAK_ROW])
+print("\n--- tooltip: purple note ---"); for _, l in ipairs(cloakRowTip) do print(l) end
 check(has(cloakRowTip, "Best to disenchant: make it for 40c, profit 9s 10c (2275%)")
     and has(cloakRowTip, "How: craft it, disenchant it, sell the mats (mostly Large Glimmering Shard)."),
-    "stripe note: cost, profit and how, in two lines")
+    "purple note: cost, profit and how, in two lines")
+AHP[7003] = 100000; ns.Engine:Invalidate(); flush(); Rerank()
+check(ns.Display.GlowRank(profRows[CLOAK_ROW]) == 1 and not ns.Display.DEGlow(profRows[CLOAK_ROW]),
+    "best to disenchant that's also gold for selling: keeps the gold glow, no purple")
+GameTooltip:SetOwner(nil); profRows[CLOAK_ROW].scripts.OnEnter(profRows[CLOAK_ROW])
+local goldTip = {}; for _, l in ipairs(GameTooltip.lines) do goldTip[#goldTip + 1] = strip(l) end
+print("\n--- tooltip: gold and best to disenchant ---"); for _, l in ipairs(goldTip) do print(l) end
+check(has(goldTip, "ProfitCraft   Most profitable") and has(goldTip, "Also the best thing you can make to disenchant: make it for 40c"),
+    "gold row's hover says it's also the best thing you can make to disenchant")
+AHP[7003] = nil; ns.Engine:Invalidate(); flush(); Rerank()
 
 -- Profit tab: Sell view by default, unchanged; the switch turns it into the Disenchant view
 libtab:SetSelected("ProfitCraft")
@@ -638,7 +658,7 @@ GameTooltip:SetOwner(nil); ns.Display.AddRecipeLines(GameTooltip, 300, { deRank 
 local cheapTip = {}; for _, l in ipairs(GameTooltip.lines) do cheapTip[#cheapTip + 1] = strip(l) end
 print("\n--- tooltip: gloves cheaper on the AH ---"); for _, l in ipairs(cheapTip) do print(l) end
 check(has(cheapTip, "3rd best to disenchant: buy it on the AH for 30c (making it costs 40c), profit 2s 62c (874%)")
-    and has(cheapTip, "How: buy Green Gloves on the AH, disenchant it, sell the mats"), "stripe note: buy it instead, and how")
+    and has(cheapTip, "How: buy Green Gloves on the AH, disenchant it, sell the mats"), "disenchant note: buy it instead, and how")
 check(has(cheapTip, "Make it  vs  buy it on the AH  ||  40c  vs  30c each")
     and has(cheapTip, "Buy it on the AH to disenchant: saves 10c each, profit 2s 62c (874%)."), "tooltip: make vs buy, side by side")
 capture(); SlashCmdList.PROFITCRAFT("de"); print = realPrint
@@ -647,7 +667,7 @@ AHP[7001] = 150; ns.Engine:Invalidate(); flush()
 GameTooltip:SetOwner(nil); ns.Display.AddRecipeLines(GameTooltip, 300, { deRank = 3 })
 cheapTip = {}; for _, l in ipairs(GameTooltip.lines) do cheapTip[#cheapTip + 1] = strip(l) end
 check(has(cheapTip, "3rd best to disenchant: make it for 40c (AH 1s 50c), profit 2s 52c (630%)")
-    and has(cheapTip, "How: craft it, disenchant it,"), "stripe note: make it, with the AH price beside it")
+    and has(cheapTip, "How: craft it, disenchant it,"), "disenchant note: make it, with the AH price beside it")
 
 -- ForeverForge Auction: its disenchant value for the gloves, and its deals to buy
 time = time or os.time
@@ -759,7 +779,7 @@ ns.Engine:Invalidate(); flush()
 check(ns.Engine:Evaluate(300).de == nil, "Enchanting gone: no disenchant values")
 check(not panel.bar.shown and not panel.headers.de.shown and panel.headers.sells.shown, "Enchanting gone: back to the Sell view")
 Rerank()
-check(ns.Display.DEBadgeRank(profRows[CLOAK_ROW]) == nil, "Enchanting gone: disenchant stripes cleared")
+check(not ns.Display.DEGlow(profRows[CLOAK_ROW]), "Enchanting gone: purple glow cleared")
 check(#ns.db.errors == 0, "no errors recorded in the disenchant tests")
 
 print(("\n%d failure(s)"):format(failures))

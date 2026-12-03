@@ -1,5 +1,5 @@
--- ProfitCraft: glows + tooltips on the profession window's recipe list. Enchanters also get a
--- purple stripe down the left edge of their three best crafts to disenchant.
+-- ProfitCraft: glows + tooltips on the profession window's recipe list. Enchanters also get a purple glow
+-- on their one best craft to disenchant (unless it's already gold/silver/bronze: then its hover says so).
 local _, ns = ...
 
 local Professions = { hooked = false }
@@ -28,6 +28,11 @@ local function CurrentRanking()
     return profID and ns.Engine:ProfessionRanking(profID) or nil
 end
 
+-- 1 when `rid` is the best craft to disenchant here, else nil (only the best one is shown in this window).
+local function BestDE(ranking, rid)
+    return ranking and rid and ranking.deRanks[rid] == 1 and 1 or nil
+end
+
 -- Our definition of a row's recipe; reads it straight from the game if the scan hasn't caught it yet.
 local function EnsureRecipe(info)
     if ns.db.recipes[info.recipeID] then return true end
@@ -49,7 +54,7 @@ local function ShowTooltip(row)
         rank = ranking and ranking.ranks[info.recipeID],
         relaxed = ranking and ranking.relaxed,
         step = ranking and ranking.steps[info.recipeID],
-        deRank = ranking and ranking.deRanks[info.recipeID],
+        deRank = BestDE(ranking, info.recipeID),
         notLearned = info.learned == false,
     })
 end
@@ -105,7 +110,7 @@ function Professions.ItemTooltip(tt, itemID)
             rank = ranking and ranking.ranks[rid],
             relaxed = ranking and ranking.relaxed,
             step = ranking and ranking.steps[rid],
-            deRank = ranking and ranking.deRanks[rid],
+            deRank = BestDE(ranking, rid),
         })
         return true
     end
@@ -119,12 +124,36 @@ function Professions.ItemTooltip(tt, itemID)
 end
 
 ---------------------------------------------------------------------------
--- "Shop cheapest" button beside Create All: shops for the selected recipe's reagents the cheapest way
+-- "Shop cheapest" button under the reagents: shops for the selected recipe's reagents the cheapest way
 -- (Linen Cloth instead of Bolts when you craft the Bolts for less), less what you have, for as many as
 -- the count box says. Hover it for the breakdown. Auctionator's own Search button still searches the
 -- reagents as the recipe lists them.
 ---------------------------------------------------------------------------
 local shopButton, formHooked
+
+-- Under the reagents (below Auctionator's cost line and Search button when they're there), well away from
+-- the Create / Create All row at the bottom.
+local function PlaceShopButton(page, form)
+    shopButton:ClearAllPoints()
+    local auctionator = _G.AuctionatorCraftingInfoProfessionsFrame
+    if auctionator and auctionator.IsShown and auctionator:IsShown() and auctionator:GetParent() == form then
+        shopButton:SetPoint("TOPLEFT", auctionator, "BOTTOMLEFT", 0, -6)
+        return
+    end
+    local below = form.Reagents
+    if below and below.IsShown and below:IsShown() then
+        local optional = form.OptionalReagents
+        if optional and optional.IsShown and optional:IsShown() and optional.GetBottom and below.GetBottom
+            and (optional:GetBottom() or 0) < (below:GetBottom() or 0) then
+            below = optional
+        end
+        shopButton:SetPoint("TOPLEFT", below, "BOTTOMLEFT", 0, -8)
+    elseif page.CreateAllButton then
+        shopButton:SetPoint("BOTTOMRIGHT", page.CreateAllButton, "TOPRIGHT", 0, 6) -- above it, never beside
+    else
+        shopButton:SetPoint("TOPRIGHT", form, "TOPRIGHT", -12, -12)
+    end
+end
 
 local function CraftCount()
     local page = ProfessionsFrame and ProfessionsFrame.CraftingPage
@@ -174,14 +203,10 @@ function Professions.UpdateShopButton()
     local form = page and page.SchematicForm
     if not form then return end
     if not shopButton then
-        shopButton = CreateFrame("Button", "ProfitCraftShopButton", page, "UIPanelButtonTemplate")
+        shopButton = CreateFrame("Button", "ProfitCraftShopButton", form, "UIPanelButtonTemplate")
+        if shopButton.SetFrameLevel and form.GetFrameLevel then shopButton:SetFrameLevel(form:GetFrameLevel() + 20) end
         shopButton:SetSize(110, 22)
         shopButton:SetText("Shop cheapest")
-        if page.CreateAllButton then
-            shopButton:SetPoint("RIGHT", page.CreateAllButton, "LEFT", -6, 0)
-        else
-            shopButton:SetPoint("BOTTOMRIGHT", form, "BOTTOMRIGHT", -8, 8)
-        end
         shopButton:SetScript("OnClick", function() ns.Safe("shop button", OnShopClick, 1) end)
         shopButton:SetScript("OnEnter", function(self) ns.Safe("shop button", OnShopEnter, self) end)
         shopButton:SetScript("OnLeave", function(self) if GameTooltip:IsOwned(self) then GameTooltip:Hide() end end)
@@ -190,7 +215,9 @@ function Professions.UpdateShopButton()
         formHooked = true
         hooksecurefunc(form, "Init", function() ns.Safe("shop button", Professions.UpdateShopButton) end)
     end
-    shopButton:SetShown(ShopRecipe() ~= nil)
+    local show = ShopRecipe() ~= nil
+    if show then PlaceShopButton(page, form) end
+    shopButton:SetShown(show)
 end
 
 local function OnLeave(row)
@@ -217,12 +244,12 @@ function Professions.Paint()
         local info = RowRecipeInfo(row)
         local rid = info and info.recipeID
         local rank = rid and ranking and ranking.ranks[rid] or nil
-        local deRank = rid and ranking and ranking.deRanks[rid] or nil
+        local deBest = BestDE(ranking, rid) ~= nil
         if info then rows = rows + 1 end
         if rank then glowing = glowing + 1 end
-        if deRank then badges = badges + 1 end
-        ns.Display.SetGlow(row, rank, ROW_ATLAS)       -- selling
-        ns.Display.SetDEBadge(row, deRank)             -- crafting to disenchant (Enchanters)
+        if deBest then badges = badges + 1 end
+        -- gold/silver/bronze for selling; purple for the best craft to disenchant when it isn't one of those
+        ns.Display.SetGlow(row, rank, ROW_ATLAS, deBest)
     end)
     ns.db.diag.professions = {
         prof = ns.Data.CurrentProfession(), foreign = ns.Data.IsForeign(), rows = rows, glowing = glowing, badges = badges,

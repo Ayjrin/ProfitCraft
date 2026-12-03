@@ -5,14 +5,15 @@ prices from ForeverForge Auction or Auctionator and your own profession data. Pr
 (ore → bars → final item), and it recommends only crafts you can actually make. It stays out of the way:
 no new windows, just glows and tooltips on the game's existing menus, plus one AH tab.
 
-- **Gold glow** = best, **silver** = 2nd, **bronze** = 3rd.
+- **Gold glow** = best, **silver** = 2nd, **bronze** = 3rd (for selling).
+- **Purple glow** (Enchanters) = the best thing you can make to disenchant.
 - Hover anything highlighted (and most things that aren't) for the full buy/craft/sell breakdown.
 
 ## Install
 
 Needs a price addon: **ForeverForge Auction** (scans the AH by itself when you open it) and/or
-**[Auctionator](https://www.curseforge.com/wow/addons/auctionator)**. Either one is enough; see
-[Which price addons?](#which-price-addons) below.
+**[Auctionator](https://www.curseforge.com/wow/addons/auctionator)**. Either one is enough; the recommended
+setup is both (see [Setup](#setup) and [Which price addons?](#which-price-addons) below).
 **What's Training?** (by Sveng) is optional: with it, its Professions tab gets glows too.
 
 The addon goes in WoW Forever's AddOns folder, in a folder named exactly `ProfitCraft`:
@@ -32,21 +33,38 @@ Update later with `git pull` inside the `ProfitCraft` folder, then `/reload` in 
 **Without git**: on GitHub, **Code → Download ZIP**, unzip it into the AddOns folder and rename the folder from
 `ProfitCraft-main` to `ProfitCraft`. The game won't load it under any other name.
 
-## First-time setup
+## Setup
 
-1. **Open the AH once** so ForeverForge Auction scans it (or scan with Auctionator), so there are prices.
-2. **Open each profession window once.** That's how ProfitCraft learns your recipes, including the
+Do this once per character. Nothing needs configuring inside ProfitCraft; its settings
+(Esc → Options → AddOns → ProfitCraft) only change how picky the glows are.
+
+1. **Install the addons** into the AddOns folder (above): `ProfitCraft`, **ForeverForge Auction**, and
+   **Auctionator** (recommended, for its shopping lists and Search button). On the character select screen,
+   click **AddOns** and make sure all of them are ticked.
+2. **Let ForeverForge Auction do the scanning.** In its settings (Settings » Auction) keep
+   **"Scan the auction house when you open it"** on. In Auctionator, **don't press its scan button**: Blizzard
+   allows one full scan every 15 minutes per account, and Auctionator doesn't scan unless you press it.
+3. **Open the AH once** and wait a few seconds for ForeverForge's scan to finish (if it doesn't start, press
+   its **SCAN AH** button or type `/ffah scan`). That's where every price comes from. (No ForeverForge? Press
+   Auctionator's scan button instead.)
+4. **Open each profession window once.** That's how ProfitCraft learns your recipes, including the
    unlearned ones, which trainer and recipe recommendations need.
-3. **Open a trade goods vendor once.** Vendor prices (thread, vials, flux) are recorded automatically.
+5. **Open a trade goods vendor once.** Vendor prices (thread, vials, flux) are recorded automatically.
    Until then those reagents fall back to AH prices, or show "no price".
+6. **Check it:** type `/craftprofit status`. It should say `Prices: ForeverForge Auction + Auctionator` (or
+   one of them) and list your professions. Then open a profession window: your best crafts glow.
 
-Re-scan the AH now and then; tooltips warn when a price is 2+ days old.
+Re-open the AH now and then so prices stay fresh; tooltips warn when a price is 2+ days old.
+
+**Where things show up:** glows and hover breakdowns in the profession window, at the trainer and on recipe
+items; the **Shop cheapest** button under the reagents of the selected recipe (below Auctionator's cost line
+when Auctionator is on); and a **Profit** tab at the bottom of the AH window.
 
 ## What it does, window by window
 
 | Where | What you get |
 |---|---|
-| **Profession window** | Gold/silver/bronze on your best known recipes in that profession. Hover any recipe for profit, return %, sale price, AH cut, reagent cost broken down by buy vs. craft, and a "don't sell below" price. Intermediate recipes say when they're a step in your best craft. A **Shop cheapest** button beside Create All shops for the selected recipe's reagents the cheapest way (below). |
+| **Profession window** | Gold/silver/bronze on your best known recipes in that profession. Hover any recipe for profit, return %, sale price, AH cut, reagent cost broken down by buy vs. craft, and a "don't sell below" price. Intermediate recipes say when they're a step in your best craft. A **Shop cheapest** button under the reagents shops for the selected recipe's reagents the cheapest way (below). |
 | **Profession trainer** | Gold/silver/bronze on what to train first (recipes you can learn now). Tooltip adds training cost and how many crafts it takes to pay that back. |
 | **What's Training → Professions tab** (the side tab What's Training adds to the profession window) | Gold/silver/bronze on the recipes in its **Available now** section: what to go train or buy first, from any source (trainer, vendor, drop, quest). Follows its search and filters. Hover adds the breakdown, the training cost (or the recipe item's AH price) and the payback. Needs What's Training; does nothing without it. |
 | **Recipe items** (patterns, plans, formulas, anywhere: bags, AH, vendors, chat links) | What it teaches, profit per craft, what the recipe item itself sells for, and a verdict: learn it, sell it, already known, not your profession, or needs more skill. |
@@ -62,9 +80,10 @@ none of this appears anywhere.
 Selling stays exactly as it was: **gold/silver/bronze glows, "Profit per craft" and the Sell view are always
 about selling the item.** Disenchanting is ranked on its own:
 
-- **Profession window**: a **purple stripe down the left edge** of the rows of your three best crafts to
-  disenchant in that profession, brightest and widest for the best (same order and thresholds as the glows:
-  return or profit, minimum return, minimum profit). Hover says which rank.
+- **Profession window**: a **purple glow** on the one best craft to disenchant in that profession (same order
+  and thresholds as the gold/silver/bronze glows: return or profit, minimum return, minimum profit). Its hover
+  says "Best to disenchant", what it costs, the profit and how. If that craft is already gold, silver or bronze
+  for selling, it keeps that glow and its hover adds "Also the best thing you can make to disenchant".
 - **Tooltip**: "Profit per craft" (selling), then "Profit per craft, disenchanted" with the mats (chance, count,
   value of each) and, with ForeverForge Auction, how buying gear in the same band to disenchant compares.
   "Don't sell below" rises to the mats' value, since below that disenchanting pays more.
@@ -73,10 +92,13 @@ about selling the item.** Disenchanting is ranked on its own:
   your best craft-to-disenchant return next to ForeverForge's best buy-to-disenchant return and says which pays
   more. Shopping lists work the same as in the Sell view.
 - **Make it or buy it?** Sometimes the finished item is cheaper on the AH than making it. The tooltip shows
-  "Make it vs buy it on the AH" side by side, the stripe note and its "How" switch to buying when that's
+  "Make it vs buy it on the AH" side by side, the disenchant note and its "How" switch to buying when that's
   cheaper, and the Disenchant view's **Item on AH** column turns orange ("buy 30c").
 - `/craftprofit de`: your top 5 crafts to disenchant, each against buying in its band, and ForeverForge's best buy.
 - **Skill doesn't matter**: in WoW Forever any Enchanter can disenchant any item, whatever its level.
+- **Never disenchantable**: wands you craft (the Enchanters' Magic and Mystic Wands can't be disenchanted, and
+  they're the only wands anyone can craft), shirts, tabards, and the few gear items the game flags. They get no
+  disenchant value and never glow purple.
 - **Blue items under item level 21** are new in Forever and nobody has published what they give yet, so they show
   "not known yet" and get no disenchant value.
 - `/craftprofit why` lists the best crafts to disenchant per profession. `/craftprofit status` says whether
@@ -104,7 +126,7 @@ judged on the same yardstick:
 - **Recipe details in the profession window**: hover the product for the full breakdown, or a reagent for every
   way to get it (craft from what, AH, vendor), cheapest first, how much it saves, and what you have against what
   the recipe uses. Only your own recipes count as "craft": a Tailor who knows Bolt of Woolen Cloth gets that option.
-- **Shop cheapest** (beside Create All in the profession window): hover it for the breakdown of the selected
+- **Shop cheapest** (under the reagents in the profession window): hover it for the breakdown of the selected
   recipe (Bolts or Linen Cloth, and why) and exactly what it will buy, for as many crafts as the count box says.
   Intermediates already in your bags are used first (9 Bolts in your bags: no Linen Cloth for those). Click:
   with the AH open it searches for them in Auctionator's Shopping tab, like Auctionator's own Search button
@@ -361,6 +383,11 @@ the frame names and layout match the real client; that needs an in-game check. S
 
 ## Changelog
 
+- **1.5.1**: Disenchanting gets one **purple glow** on the single best craft to disenchant instead of edge
+  stripes on the top three. If that craft already glows gold/silver/bronze for selling, it keeps the medal and
+  its hover says it's also the best thing you can make to disenchant. Crafted wands (the Enchanters' Magic and
+  Mystic Wands), shirts and tabards are never counted as disenchantable. **Shop cheapest** moved under the
+  reagents (it overlapped Create All). README: step-by-step setup.
 - **1.5.0**: Selling and disenchanting are ranked apart again: glows and "Profit per craft" are always about
   selling. Enchanters get a purple edge stripe on their best crafts to disenchant,
   a Sell / Disenchant switch on the Profit tab, and `/craftprofit de`. With ForeverForge Auction, disenchant

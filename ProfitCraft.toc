@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: ProfitCraft
 ## Notes: Glows your most profitable crafts (gold, silver, bronze) in the profession window, at trainers, in What's Training's recipe list and on AH recipes, using ForeverForge Auction or Auctionator prices. Adds a Profit tab to the AH that builds shopping lists. Enchanters also get their best crafts to disenchant, next to ForeverForge's buy-to-disenchant deals.
-## Version: 1.5.0
+## Version: 1.5.1
 ## OptionalDeps: Auctionator, WhatsTraining, ForeverForge_Auction, LibAHTab
 ## SavedVariables: ProfitCraftDB
 ## SavedVariablesPerCharacter: ProfitCraftCharDB
